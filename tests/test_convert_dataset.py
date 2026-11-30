@@ -1328,6 +1328,74 @@ class MpkToUploadTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             mpk.report_rows(bad, self.block)
 
+    def test_report_species_reads_the_species_text(self):
+        """'Male SD Rat' -> 'Rat', the mouse report -> 'Mouse', text off the pattern -> None. The CLI
+        fills only the blocks of that species, so a rat report never overwrites a mouse CSV (2026-11-30)."""
+        rat, bad = Path(self.dir.name) / "rat.xlsx", Path(self.dir.name) / "bad_species.xlsx"
+        _mpk_workbook(rat, species="Male SD Rat")
+        _mpk_workbook(bad, species="mouse")
+        spec = self.block["report"]
+        # one species per report, read from the study header
+        self.assertEqual([mpk.report_species(p, spec) for p in (self.path, rat, bad)], ["Mouse", "Rat", None])
+
+
+class SpeciesRouteSplitTests(unittest.TestCase):
+    """Mouse and Rat PK protocols share every column and both split by Route, so no single key tells
+    the four blocks apart. Detection then splits on Species and Route together (2026-11-30)."""
+
+    BASE = {"identifiers": {"batch_id": "Molecule-Batch ID"}, "readouts": {"Species": 1, "Route": 2, "Cmax": 3}}
+    CONFIG = {"protocols": {
+        1: {**BASE, "name": "Mouse PK Single IV", "species": "Mouse", "route": "IV bolus"},
+        2: {**BASE, "name": "Mouse PK Single PO", "species": "Mouse", "route": "PO"},
+        3: {**BASE, "name": "Rat PK Single IV", "species": "Rat", "route": "IV bolus"},
+        4: {**BASE, "name": "Rat PK Single PO", "species": "Rat", "route": "PO"},
+    }}
+    HEADER = ["Molecule-Batch ID", "Species", "Route", "Cmax"]
+
+    def test_four_blocks_split_on_species_and_route(self):
+        """Every (species, route) pair maps to its own protocol."""
+        from detect_protocol import detect
+        d = detect(self.HEADER, self.CONFIG)
+        # a two-key group, not 'ambiguous' and not a colliding one-key group
+        self.assertEqual((d["status"], d["split_keys"]), ("species+route_group", ["species", "route"]))
+        self.assertEqual(d["split_pids"], {("Mouse", "IV bolus"): 1, ("Mouse", "PO"): 2,
+                                           ("Rat", "IV bolus"): 3, ("Rat", "PO"): 4})
+        # the one-key maps stay empty, so no caller reads a half answer
+        self.assertEqual((d["species_pids"], d["route_pids"]), ({}, {}))
+
+    def test_rat_rows_find_no_mouse_protocol(self):
+        """With only the Mouse pair, a rat file still splits on Species + Route, so its rows map to
+        no protocol and the user must pick one. A Route-only split would file them as mouse data."""
+        from convert_upload import split_key, split_rows
+        from detect_protocol import detect
+        cfg = {"protocols": {k: self.CONFIG["protocols"][k] for k in (1, 2)}}
+        d = detect(self.HEADER, cfg)
+        # both keys are kept, although Route alone tells the two blocks apart
+        self.assertEqual((d["status"], d["split_pids"]), ("species+route_group", {("Mouse", "IV bolus"): 1, ("Mouse", "PO"): 2}))
+        pids = {tuple(map(split_key, v)): p for v, p in d["split_pids"].items()}
+        units = split_rows(self.HEADER, [["A-1-001", "Rat", "IV bolus", 1]], ["species", "route"])
+        # the webapp's lookup gives no protocol for (Rat, IV bolus)
+        self.assertEqual([pids.get(tuple(map(split_key, v))) for v, _ in units], [None])
+
+    def test_colliding_values_stay_ambiguous(self):
+        """Two blocks with the same species AND route cannot be told apart: 'ambiguous', not a silent pick."""
+        from detect_protocol import detect
+        cfg = {"protocols": {1: self.CONFIG["protocols"][1],
+                             5: {**self.CONFIG["protocols"][1], "name": "Mouse PK Single IV copy"}}}
+        # the user picks the protocol instead of the last block read
+        self.assertEqual(detect(self.HEADER, cfg)["status"], "ambiguous")
+
+    def test_split_rows_nests_the_columns(self):
+        """split_rows(['species', 'route']) gives one unit per pair; every row lands once."""
+        from convert_upload import split_rows
+        rows = [["A-1-001", "Rat", "IV bolus", 1], ["A-1-001", "Rat", "PO", 2], ["B-2-001", "Mouse", "PO", 3]]
+        out = split_rows(self.HEADER, rows, ["species", "route"])
+        # first-seen order inside each level, row counts add up to the file
+        self.assertEqual([(v, len(r)) for v, r in out],
+                         [(("Rat", "IV bolus"), 1), (("Rat", "PO"), 1), (("Mouse", "PO"), 1)])
+        # a missing column gives None, like split_species
+        self.assertIsNone(split_rows(["Molecule-Batch ID", "Route"], rows, ["species", "route"]))
+
 
 class RouteSplitTests(unittest.TestCase):
     """A route split is the twin of the species split: blocks that tie on columns and carry
@@ -1364,14 +1432,15 @@ class RouteSplitTests(unittest.TestCase):
         self.assertEqual([s for s, _ in out], ["Rat", "Dog"])
 
     def test_real_mpk_blocks_form_a_route_group(self):
-        """The real IV/PO Mouse PK blocks route an Upload header to 137872 / 138367."""
+        """The real IV/PO Mouse PK blocks route an Upload header to 137872 / 138367, keyed on
+        (Species, Route) since the blocks carry `species: Mouse` (2026-11-30)."""
         import import_to_protocol as itp
         from detect_protocol import detect
         cfg = itp.load_config(str(ROOT / "config" / "config.yaml"))
         b = cfg["protocols"][137872]
         d = detect([b["identifiers"]["batch_id"]] + list(b["readouts"]), cfg)
         # both routes resolve to their own protocol
-        self.assertEqual(d["route_pids"], {"IV bolus": 137872, "PO": 138367})
+        self.assertEqual(d["split_pids"], {("Mouse", "IV bolus"): 137872, ("Mouse", "PO"): 138367})
 
     def test_real_mpk_single_blocks_take_a_header_without_analyte(self):
         """A single-compound Upload header (no Analyte) routes to 138986 / 138987, not to the cassette
@@ -1383,7 +1452,20 @@ class RouteSplitTests(unittest.TestCase):
         b = cfg["protocols"][138986]
         d = detect([b["identifiers"]["batch_id"]] + list(b["readouts"]), cfg)
         # each route resolves to the single-compound protocol of that route
-        self.assertEqual(d["route_pids"], {"IV bolus": 138986, "PO": 138987})
+        self.assertEqual({v: p for v, p in d["split_pids"].items() if v[0] == "Mouse"},
+                         {("Mouse", "IV bolus"): 138986, ("Mouse", "PO"): 138987})
+
+    def test_real_rat_and_mouse_single_blocks_split_on_species_and_route(self):
+        """Rat PK Single IV/PO (139056 / 139057) copy every Mouse PK Single column, so a single-compound
+        header splits on (Species, Route) into four protocols (2026-11-30)."""
+        import import_to_protocol as itp
+        from detect_protocol import detect
+        cfg = itp.load_config(str(ROOT / "config" / "config.yaml"))
+        b = cfg["protocols"][139056]
+        d = detect([b["identifiers"]["batch_id"]] + list(b["readouts"]), cfg)
+        # each (species, route) pair has its own protocol
+        self.assertEqual((d["status"], d["split_pids"]), ("species+route_group", {
+            ("Mouse", "IV bolus"): 138986, ("Mouse", "PO"): 138987, ("Rat", "IV bolus"): 139056, ("Rat", "PO"): 139057}))
 
 
 class AddUploadSheetTests(unittest.TestCase):
@@ -1507,24 +1589,24 @@ class CellLineSplitTests(unittest.TestCase):
                                  f"{key}: {[b['name'] for b in blocks]}")
 
     def test_split_values_are_unique_within_a_column_set(self):
-        """In the real config, two blocks with the same column set never carry the same split value.
+        """In the real config, two blocks with the same column set never carry the same split values.
 
-        A protocol duplicated in CDD with unchanged columns shares both, and detection then sends
-        every file of that layout to whichever block it reads last (MPK single vs cassette, 2026-11-26).
+        A protocol duplicated in CDD with unchanged columns shares both, and detection then cannot
+        tell the copies apart (MPK single vs cassette, 2026-11-26). Since the Mouse / Rat PK split
+        (2026-11-30) the check is on all split values together, e.g. (Mouse, IV bolus).
         """
         import import_to_protocol as itp
         from convert_upload import split_key
         from detect_protocol import SPLIT_KEYS
         protos = itp.load_config(str(ROOT / "config" / "config.yaml"))["protocols"]
-        for key in SPLIT_KEYS:
-            groups = {}
-            for b in protos.values():
-                if b.get(key) and b.get("readouts"):
-                    groups.setdefault(frozenset(b["readouts"]), []).append(b)
-            for blocks in groups.values():
-                values = [split_key(b[key]) for b in blocks]
-                # no split value appears twice among blocks that share their columns
-                self.assertEqual(len(values), len(set(values)), f"{key}: {[b['name'] for b in blocks]}")
+        groups = {}
+        for b in protos.values():
+            if b.get("readouts") and any(b.get(k) for k in SPLIT_KEYS):
+                groups.setdefault(frozenset(b["readouts"]), []).append(b)
+        for blocks in groups.values():
+            values = [tuple(split_key(b.get(k) or "") for k in SPLIT_KEYS) for b in blocks]
+            # no combination of split values appears twice among blocks that share their columns
+            self.assertEqual(len(values), len(set(values)), f"{[b['name'] for b in blocks]}")
 
 
 class InvalidCellsTests(unittest.TestCase):

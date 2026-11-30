@@ -300,14 +300,14 @@ async def upload(files: list[UploadFile] = File(...)):
                 units.append(_stage_unit(uuid.uuid4().hex, uf.filename, species,
                                          header, srows, pid, cands, lookups=lookups, batch_cache=batch_cache,
                                          defs=defs))
-        elif det["status"].endswith("_group"):   # route, cell line: split on that column's value
-            key = det["status"][: -len("_group")]
-            col = key.replace("_", " ")
-            pids = {cu.split_key(v): p for v, p in det[f"{key}_pids"].items()}
-            for value, vrows in (cu.split_species(header, rows, col) or []):
+        elif det["status"].endswith("_group"):   # route, cell line, species + route: split on those values
+            cols = [k.replace("_", " ") for k in det["split_keys"]]
+            pids = {tuple(map(cu.split_key, v)): p for v, p in det["split_pids"].items()}
+            for values, vrows in (cu.split_rows(header, rows, cols) or []):
                 units.append(_stage_unit(uuid.uuid4().hex, uf.filename, None, header, vrows,
-                                         pids.get(cu.split_key(value)), cands, lookups=lookups,
-                                         batch_cache=batch_cache, split=f"{col}: {value}", defs=defs))
+                                         pids.get(tuple(map(cu.split_key, values))), cands, lookups=lookups,
+                                         batch_cache=batch_cache, defs=defs,
+                                         split=", ".join(f"{c}: {v}" for c, v in zip(cols, values))))
         elif det["status"] == "single":
             units.append(_stage_unit(uuid.uuid4().hex, uf.filename, None,
                                      header, rows, det["pid"], cands, lookups=lookups, batch_cache=batch_cache,

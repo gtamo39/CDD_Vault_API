@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-mpk_to_upload.py — Build a CDD upload CSV from a WuXi mouse-PK (MPK) report.
+mpk_to_upload.py — Build a CDD upload CSV from a WuXi mouse- or rat-PK (MPK / RPK) report.
 
 WuXi MPK reports carry no 'Upload' tab. This reads the 'PK Report' and 'Dose'
 tabs and returns one row per (analyte, dosing group) in the column layout of
@@ -85,6 +85,21 @@ def report_kind(path, spec):
     groups = group_table(ws, header_rows(ws, spec["block_title"]), spec["group_labels"])
     wb.close()
     return "cassette" if max(Counter(g for g, _ in groups).values()) > 1 else "single"
+
+
+def report_species(path, spec):
+    """The Species of the report's species text ('Male SD Rat' -> 'Rat'), or None if it does not match.
+
+    The CLI fills only the blocks whose `species:` equals it, so a rat report never gets a mouse block.
+    """
+    import openpyxl
+
+    wb = openpyxl.load_workbook(path, data_only=True)
+    ws = wb[spec["sheet"]]
+    text = ws.cell(header_rows(ws, spec["block_title"])[spec["species_label"]], 3).value
+    wb.close()
+    m = re.match(spec["species_pattern"], _norm(text))
+    return m and m["Species"]
 
 
 def analyte_batches(ws, rows, labels):
@@ -269,7 +284,8 @@ def add_upload_sheet(src, dst, header, rows, name="Upload"):
 def main():
     """Convert MPK reports to one `<report>_<route>_upl.csv` per route block (stdout is metadata only).
 
-    Without --protocol, each report fills the blocks whose `dosing:` matches its `report_kind`.
+    Without --protocol, each report fills the blocks whose `dosing:` matches its `report_kind` and
+    whose `species:` matches its `report_species`.
     """
     import argparse
 
@@ -290,11 +306,13 @@ def main():
     protos = itp.load_config(args.config)["protocols"]
     report_blocks = [b for b in protos.values() if b.get("report")]
     for f in args.files:
-        kind = report_kind(f, report_blocks[0]["report"])
-        blocks = [protos[args.protocol]] if args.protocol else [b for b in report_blocks if b.get("dosing") == kind]
+        kind, species = report_kind(f, report_blocks[0]["report"]), report_species(f, report_blocks[0]["report"])
+        blocks = [protos[args.protocol]] if args.protocol else [
+            b for b in report_blocks if b.get("dosing") == kind and str(b.get("species")).lower() == str(species).lower()]
         if not blocks:
-            sys.exit(f"ERR {Path(f).name}: {kind} report, but no block has `dosing: {kind}`")
-        print(f"{Path(f).name}: {kind} report")
+            sys.exit(f"ERR {Path(f).name}: {kind} {species} report, but no block has "
+                     f"`dosing: {kind}` and `species: {species}`")
+        print(f"{Path(f).name}: {kind} {species} report")
         written = 0
         for block in blocks:
             header, rows, blanked, conflicts = report_rows(f, block)

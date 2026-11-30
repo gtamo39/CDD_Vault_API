@@ -15,7 +15,9 @@ block (by recall, then precision) wins.
 Microsomal human and mouse share identical readouts, so they tie on columns
 alone. When the top viable blocks tie and each carries a `species:` field, the
 result is a SPECIES GROUP: the caller splits the file by its Species column and
-routes each species' rows to the matching PID.
+routes each species' rows to the matching PID. Route and cell line split the same
+way. Blocks that carry two keys split on both together: Mouse and Rat PK give one
+unit per (species, route), and a row whose pair no block carries gets no PID.
 
 Header/values: this module only ever looks at column NAMES. It never reads or
 returns data values.
@@ -24,7 +26,7 @@ returns data values.
 import re
 from os.path import commonprefix
 
-from convert_upload import _ID_PREFIXED, _ID_UNPREFIXED, _norm
+from convert_upload import _ID_PREFIXED, _ID_UNPREFIXED, _norm, split_key
 
 MIN_RECALL = 0.6      # a block must explain >=60% of its readouts to be viable
 TIE_EPS = 1e-9        # recall/precision within this count as tied (species group)
@@ -96,12 +98,17 @@ def detect(header, config, min_recall=MIN_RECALL):
     """Classify a header into one protocol (or a species group / unknown).
 
     Returns a dict:
-      status: 'single' | '<key>_group' for a key in SPLIT_KEYS | 'ambiguous' | 'unknown'
+      status: 'single' | '<key>_group' for a key in SPLIT_KEYS | 'species+route_group'
+              when the tied blocks carry both keys | 'ambiguous' | 'unknown'
       pid, name        : the chosen protocol (None unless 'single')
       confidence       : best viable recall (0..1)
       <key>_pids       : {column value: pid} for each key in SPLIT_KEYS (filled
-                         only for its own '<key>_group'), e.g. species_pids
+                         only for its own one-key '<key>_group'), e.g. species_pids
+      split_keys       : the keys of any group, e.g. ['route'] or ['species', 'route']
+      split_pids       : {tuple of column values, in split_keys order: pid} for any group
       candidates       : top scored blocks (for display / manual override)
+
+    Tied blocks whose split values collide stay 'ambiguous'.
     """
     cands = score_protocols(header, config)
     viable = [c for c in cands if c["identifier_ok"] and c["recall"] >= min_recall]
@@ -111,6 +118,8 @@ def detect(header, config, min_recall=MIN_RECALL):
         "name": None,
         "confidence": round(cands[0]["recall"], 3) if cands else 0.0,
         **{f"{k}_pids": {} for k in SPLIT_KEYS},
+        "split_keys": [],
+        "split_pids": {},
         "candidates": [
             {k: c[k] for k in ("pid", "name", "recall", "precision", "identifier_ok")}
             for c in cands[:4]
@@ -126,13 +135,16 @@ def detect(header, config, min_recall=MIN_RECALL):
         if abs(c["recall"] - best["recall"]) <= TIE_EPS
         and abs(c["precision"] - best["precision"]) <= TIE_EPS
     ]
-    for key in SPLIT_KEYS:
-        group = [c for c in tied if c[key]]
-        if len(group) >= 2:
-            result["status"] = f"{key}_group"
-            result["name"] = _group_name(group, by=key.replace("_", " "))
-            result[f"{key}_pids"] = {c[key]: c["pid"] for c in group}
-            return result
+    group = [c for c in tied if any(c[k] for k in SPLIT_KEYS)]
+    keys = [k for k in SPLIT_KEYS if all(c[k] for c in group)] if len(group) >= 2 else []
+    if keys and len({tuple(split_key(c[k]) for k in keys) for c in group}) == len(group):
+        result["status"] = f"{'+'.join(keys)}_group"
+        result["name"] = _group_name(group, by=" + ".join(k.replace("_", " ") for k in keys))
+        result["split_keys"] = keys
+        result["split_pids"] = {tuple(c[k] for k in keys): c["pid"] for c in group}
+        if len(keys) == 1:
+            result[f"{keys[0]}_pids"] = {c[keys[0]]: c["pid"] for c in group}
+        return result
     if len(tied) == 1:
         result["status"] = "single"
         result["pid"] = best["pid"]
@@ -158,9 +170,8 @@ def main():
     header, _ = read_upload_sheet(args.file)
     d = detect(header, config)
     print(f"status={d['status']} pid={d['pid']} name={d['name']!r} conf={d['confidence']}")
-    for k in SPLIT_KEYS:
-        if d[f"{k}_pids"]:
-            print(f"{k}_pids={d[f'{k}_pids']}")
+    if d["split_keys"]:
+        print(f"split on {'+'.join(d['split_keys'])}: {d['split_pids']}")
     for c in d["candidates"]:
         print(f"  cand pid={c['pid']} recall={c['recall']:.2f} prec={c['precision']:.2f} "
               f"id_ok={c['identifier_ok']} name={c['name']!r}")

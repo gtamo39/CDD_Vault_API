@@ -250,6 +250,20 @@ def split_species(header, rows, column=SPECIES_HEADER):
     return [(sp, [r for r in rows if species_of(r) == sp]) for sp in order]
 
 
+def split_rows(header, rows, columns):
+    """Split rows on one or more columns into [(tuple of values, rows), ...].
+
+    Nests split_species, so ['species', 'route'] gives one unit per species and route,
+    first-seen order within each level. Returns None if the file lacks one of the columns.
+    """
+    units = [((), rows)]
+    for col in columns:
+        if split_species(header, [], col) is None:
+            return None
+        units = [(vals + (v,), sub) for vals, part in units for v, sub in split_species(header, part, col)]
+    return units
+
+
 def _is_na(v):
     """True for a cell the CRO left empty or marked as not-available."""
     return v is None or str(v).strip().lower() in ("", "na", "n/a", "nan", "none", "nd", "n.d.")

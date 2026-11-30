@@ -633,6 +633,7 @@ protocols:
     mapping_template: "MPK_Cassette_GT"   # built 2026-11-10; binds 137872 (renamed IV 2026-11-12)
     route: "IV bolus"                     # Route value that routes a row here
     dosing: cassette                      # mpk_to_upload.py: >1 compound per dosing group
+    species: Mouse                        # Species value that routes a row here, with route
     identifiers:
       batch_id: "Molecule-Batch ID"
     ignore:
@@ -718,6 +719,7 @@ protocols:
     mapping_template: "MPK_Cassette_PO_GT"   # built 2026-11-12 from a _PO_upl.csv
     route: "PO"
     dosing: cassette
+    species: Mouse
     identifiers:
       batch_id: "Molecule-Batch ID"
     ignore:
@@ -749,7 +751,7 @@ protocols:
       "Comment": 2031828
     report: *mpk_report
 
-  # --- Mouse PK single compound, split by Route (created 2026-11-26 as copies of the cassette pair) ---
+  # --- Mouse PK single compound, split by Species + Route (created 2026-11-26 as copies of the cassette pair) ---
   # Same WuXi report layout with ONE compound per dosing group (`dosing: single`).
   # No `Analyte` column: the analyte is the dosed compound. That missing column is what
   # tells detection a single file from a cassette file; the Route values are the same.
@@ -764,6 +766,7 @@ protocols:
     mapping_template: "MPK_Single_IV_GT"  # built 2026-11-26 (id 62934); first import 2026102901 IV
     route: "IV bolus"
     dosing: single
+    species: Mouse
     identifiers:
       batch_id: "Molecule-Batch ID"
     ignore:
@@ -802,6 +805,7 @@ protocols:
     mapping_template: "MPK_Single_PO_GT"  # built 2026-11-26 (id 62935); first import 2026102902 PO
     route: "PO"
     dosing: single
+    species: Mouse
     identifiers:
       batch_id: "Molecule-Batch ID"
     ignore:
@@ -830,6 +834,90 @@ protocols:
       "AUC (%)": 2135452
       "Bioavailability (%)": 2135441
       "Comment": 2135443
+    report: *mpk_report
+
+  # --- Rat PK single compound, split by Species + Route (created 2026-11-30 as copies of Mouse PK Single) ---
+  # Same columns and Route values as the mouse pair; the `species:` value tells them apart.
+  # CDD Species is a pick list holding 'Rat' only.
+  #   ..._IV_bolus_upl.csv -> 139056
+  #   ..._PO_upl.csv       -> 139057
+
+  139056:
+    name: Rat PK Single IV
+    alias: rpk_single_iv
+    label: RPK Single IV
+    project: FBXO31
+    mapping_template: "RPK_Single_IV_GT"  # built 2026-11-30 (id 62969); first import 2026111601 IV
+    route: "IV bolus"
+    dosing: single
+    species: Rat
+    identifiers:
+      batch_id: "Molecule-Batch ID"
+    ignore:
+      - "Run Lab"
+    readouts:
+      "Study number": 2137224
+      "Date": 2137225
+      "Species": 2137226
+      "Strain": 2137238
+      "Gender": 2137239
+      "Route": 2137227
+      "Formulation": 2137236
+      "Concentration (mg/mL)": 2137240
+      "Dose (mg/kg)": 2137241
+      "Dosing Volume (mL)": 2137242
+      "C0 (ng/mL)": 2137228
+      "Cmax (ng/mL)": 2137231
+      "Clearance (mL/min/kg)": 2137229
+      "Vdss (L/kg)": 2137230
+      "Tmax (hr)": 2137232
+      "Tlast (hr)": 2137243
+      "T1/2 (hr)": 2137233
+      "MRTlast (hr)": 2137244
+      "AUC(last) (ng.h/mL)": 2137234
+      "AUCinf (ng.h/mL)": 2137245
+      "AUC (%)": 2137246
+      "Bioavailability (%)": 2137235
+      "Comment": 2137237
+    report: *mpk_report
+
+  139057:
+    name: Rat PK Single PO
+    alias: rpk_single_po
+    label: RPK Single PO
+    project: FBXO31
+    mapping_template: "RPK_Single_PO_GT"  # built 2026-11-30 (id 62970); first import 2026111601 PO
+    route: "PO"
+    dosing: single
+    species: Rat
+    identifiers:
+      batch_id: "Molecule-Batch ID"
+    ignore:
+      - "Run Lab"
+    readouts:
+      "Study number": 2137247
+      "Date": 2137248
+      "Species": 2137249
+      "Strain": 2137261
+      "Gender": 2137262
+      "Route": 2137250
+      "Formulation": 2137259
+      "Concentration (mg/mL)": 2137263
+      "Dose (mg/kg)": 2137264
+      "Dosing Volume (mL)": 2137265
+      "C0 (ng/mL)": 2137251
+      "Cmax (ng/mL)": 2137254
+      "Clearance (mL/min/kg)": 2137252
+      "Vdss (L/kg)": 2137253
+      "Tmax (hr)": 2137255
+      "Tlast (hr)": 2137266
+      "T1/2 (hr)": 2137256
+      "MRTlast (hr)": 2137267
+      "AUC(last) (ng.h/mL)": 2137257
+      "AUCinf (ng.h/mL)": 2137268
+      "AUC (%)": 2137269
+      "Bioavailability (%)": 2137258
+      "Comment": 2137260
     report: *mpk_report
 
   # --- Caco-2 permeability (single protocol, no species split) ---

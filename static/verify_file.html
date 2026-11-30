@@ -106,8 +106,8 @@
         <li><code>Run Lab</code>, <code>Compound ID</code> and <code>Molecule Name</code> are allowed but ignored. Any other unexpected column is flagged.</li>
         <li><b>Fill every required column on every row.</b> The import rejects the whole row when a required cell is empty (for example <code>Provider Name</code> left blank for one species). The list below marks required columns with <b>*</b>.</li>
         <li>MDCK permeability: <code>Cell line</code> must be exactly <code>MDR1-MDCK II</code> or <code>MDCK II</code> — it decides where the row is filed.</li>
-        <li>Mouse PK, rows: one row per compound and dosing group. <code>Route</code> must be exactly <code>IV bolus</code> or <code>PO</code>. A cassette report adds an <code>Analyte</code> column (the measured compound); a single-compound report leaves that column out.</li>
-        <li>Mouse PK, values: split the species text (e.g. <code>Male BALB/c Mouse, Fed</code>) into <code>Gender</code> (<code>Male</code>), <code>Strain</code> (<code>BALB/c</code>) and <code>Species</code> (<code>Mouse</code>), and put the fed state in <code>Comment</code>. <code>Date</code> is the in-life start date (YYYY-MM-DD). <code>Dose (mg/kg)</code> and <code>Concentration (mg/mL)</code> are the nominal values. <code>Formulation</code> holds the vehicle only (e.g. <code>5%DMSO/5% solutol in water, clear solution</code>), never the concentration. The parameters are the Mean values; leave a cell empty when it does not apply to that route or was not determined (never <code>ND</code>).</li>
+        <li>Mouse and rat PK, rows: one row per compound and dosing group. <code>Route</code> must be exactly <code>IV bolus</code> or <code>PO</code>. A cassette report adds an <code>Analyte</code> column (the measured compound); a single-compound report leaves that column out. <code>Species</code> is <code>Mouse</code> or <code>Rat</code> (a cassette report: <code>Mouse</code> only).</li>
+        <li>Mouse and rat PK, values: split the species text (e.g. <code>Male BALB/c Mouse, Fed</code> or <code>Male SD Rat</code>) into <code>Gender</code> (<code>Male</code>), <code>Strain</code> (<code>BALB/c</code>, <code>SD</code>) and <code>Species</code> (<code>Mouse</code>, <code>Rat</code>), and put the fed state in <code>Comment</code>. <code>Date</code> is the in-life start date (YYYY-MM-DD). <code>Dose (mg/kg)</code> and <code>Concentration (mg/mL)</code> are the nominal values. <code>Formulation</code> holds the vehicle only (e.g. <code>5%DMSO/5% solutol in water, clear solution</code>), never the concentration. The parameters are the Mean values; leave a cell empty when it does not apply to that route or was not determined (never <code>ND</code>).</li>
       </ul>
     </div>
     <div id="specList"></div>
@@ -137,7 +137,7 @@ const MPK = { identifier:ID_UNPREFIXED, ignore:["Run Lab"], vehicle:"Formulation
   numeric:["Concentration (mg/mL)","Dose (mg/kg)","Dosing Volume (mL)","C0 (ng/mL)","Cmax (ng/mL)","Clearance (mL/min/kg)",
     "Vdss (L/kg)","Tmax (hr)","Tlast (hr)","T1/2 (hr)","MRTlast (hr)","AUC(last) (ng.h/mL)","AUCinf (ng.h/mL)","AUC (%)",
     "Bioavailability (%)"],
-  values:{"Route":["IV bolus","PO"],"Species":["Mouse"],"Gender":["Male","Female"]},
+  values:{"Route":["IV bolus","PO"],"Gender":["Male","Female"]},
   required:["Study number","Date","Species","Strain","Route","Formulation"] };
 
 const PROTOCOLS = [
@@ -167,8 +167,10 @@ const PROTOCOLS = [
       "Clint_liver (mL/min/kg)","Provider Comment","Comment","Provider Name"],
     numeric:["T½ (min)","Clint_hep (uL/min/10^6)","Clint_liver (mL/min/kg)"],
     required:["Study number","Date","Species","T½ (min)","Clint_hep (uL/min/10^6)","Clint_liver (mL/min/kg)","Provider Name"] },
-  { key:"MPK", name:"Mouse PK cassette (IV + PO)", ...MPK, readouts:MPK_READOUTS },
-  { key:"MPKS", name:"Mouse PK single compound (IV + PO)", ...MPK, readouts:MPK_READOUTS.filter(c=>c!=="Analyte") },
+  { key:"MPK", name:"Mouse PK cassette (IV + PO)", ...MPK, readouts:MPK_READOUTS,
+    values:{...MPK.values,"Species":["Mouse"]} },
+  { key:"MPKS", name:"Mouse or rat PK single compound (IV + PO)", ...MPK, readouts:MPK_READOUTS.filter(c=>c!=="Analyte"),
+    values:{...MPK.values,"Species":["Mouse","Rat"]} },
   { key:"LogD", name:"LogD 7.4", identifier:ID_UNPREFIXED, ignore:["Run Lab"],
     readouts:["Study number","Study Date","LogD7.4 (Oct/buff) result","Provider Comment","Provider Name","Comment"],
     numeric:["LogD7.4 (Oct/buff) result"] },

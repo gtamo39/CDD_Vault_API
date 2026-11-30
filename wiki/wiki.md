@@ -1,9 +1,9 @@
 # CDD_Vault_API — project wiki
-_Updated: 2026-10-29. Durable, aggregate memory of this repo — read at session start. Aggregate only: no SMILES / compound IDs / per-compound values._
+_Updated: 2026-11-30. Durable, aggregate memory of this repo — read at session start. Aggregate only: no SMILES / compound IDs / per-compound values._
 
 ## Where we are now
 - **Purpose:** local-only tooling around the CDD Vault REST API (vault **7108**) — export collections, download structure PNGs, bulk-import assay data into protocols, and reshape CRO data for upload.
-- **Current state (2026-10-29):** all WuXi protocols import end-to-end. **Microsomal stability is now a 3-species split** (human 88861 / mouse 88862 / **rat 111161, new 2026-10-29**) — rat went live 2026-10-29 with its own `RLM_GT` template, so all **12** importable protocols now have one. **PPB is now split across 6 species protocols** (mouse 125963 + Human/Monkey/Dog/Rat/10%FBS 135299-135303), each with its own `*_GT` mapping template, and value corrections (NA fills + 1-decimal rounding) now run AUTOMATICALLY from config on every upload. Drag-drop webapp is the primary import path. Email transport is now **Microsoft Graph** (code built + tested 2026-09-18); it stays **inactive** until IT supplies an app registration's tenant id / client id / client secret — `~/.auto_graph` does not exist yet. Env is conda `cdd` (Py 3.12).
+- **Current state (2026-11-30):** **29 protocol blocks in config, all with a mapping template** (microsomal x5, hepatocyte x5, PPB x6, MDCK x2, LogD, TSY, Caco-2, EPSA, CHROMLOGD, Mouse PK cassette IV/PO, Mouse PK single IV/PO, **Rat PK single IV/PO, new 2026-11-30**). The drag-drop webapp is the primary import path; WuXi checks its files with `static/verify_file.html` before sending. Detection splits tied protocols on the config keys `species:` / `route:` / `cell_line:`, and on **Species + Route together** for PK (2026-11-30). Email transport is Microsoft Graph, still **inactive** (config `tenant_id` / `client_id` are TODO from IT). Env is conda `cdd` (Py 3.12). **Open items and the handover list: see `## Handover — open items (2026-11-30)` just below.**
 - **MDR1 protocol import works end-to-end (2026-06-26):** slurp 3460913 → `committed`, 2/2 records. Full Slurps flow proven (POST→`id`, poll→`state`, `committed`).
 - **Scripts** (those that hit CDD share auth: `X-CDD-Token` header, token from `~/.cdd_token`, base `https://app.collaborativedrug.com/api/v1`):
   - `python/get_library.py` — export collections → CSV / SDF / `pandas.DataFrame` (`get_df`).
@@ -13,7 +13,7 @@ _Updated: 2026-10-29. Durable, aggregate memory of this repo — read at session
   - `python/convert_dataset.py` — long→wide pivot for MDR1-style CRO data.
   - `python/split_species.py` — split an `_upl.csv` into one CSV per species (offline; port of the ADME HTML tool's species split).
   - `python/convert_upload.py` — raw WuXi `.xlsx` Upload tab → CDD-ready rows (qualifiers, ISO dates, blank-id drop, MDR1-only identifier rename, in-memory species split). Offline, values never printed.
-  - `python/detect_protocol.py` — column-signature protocol detection from `config.yaml` (offline; single / species-group / unknown).
+  - `python/detect_protocol.py` — column-signature protocol detection from `config.yaml` (offline; single / `<key>_group` incl. `species+route_group` / ambiguous / unknown).
   - `python/notify.py` — optional email (stdlib SMTP): `notify_committed` (metadata-only, CLI) + `notify_compound_summary` (per-compound rollup table, includes batch ids by authorized override; webapp). Sending never raises.
   - `python/check_cdd_commit.py` — post-commit audit: fetch each protocol's data back from CDD and verify every source-file compound exists + its numeric readout values match. Reuses convert_upload/detect_protocol/get_protocol_data. SUCCESS/fail exit code; stdout metadata-only; per-compound detail → local `<file>.verify.txt`. `--compare` also writes `<file>.compare.csv` (per-field CDD-vs-WuXi side-by-side for compounds already in CDD).
   - `python/delete_protocol_rows.py` — delete protocol readout rows selected by Species value. DRY-RUN by default (`--execute` required), backs up every selected row to CSV first, `--exclude-run` protects a run from selection, stdout metadata-only.
@@ -28,6 +28,40 @@ _Updated: 2026-10-29. Durable, aggregate memory of this repo — read at session
   - Notebook outputs in `vignettes/convert_dataset.ipynb` should be cleared before any push (they can hold structure thumbnails / per-compound values).
   - **WuXi upload-format migration (2026-07-07):** new WuXi reports ship a single `Upload` tab keyed by **`Molecule-Batch ID`** (combined `SRB-XXXXXXX-NNN`) for ALL protocols — readout names already match our CDD convention. **Identifier match verified against the live templates:** ADME templates (LogD/PPB/Thermosl upload) map on `Molecule-Batch ID` as-is; **only MDR1's template wants `Batch Molecule-Batch ID`.** So the raw→processed step renames the identifier for MDR1 only; ADME files keep `Molecule-Batch ID` (I briefly renamed ADME too — wrong, reverted 2026-07-07). Remaining format gap is just the inconsistent tab name (`Upload`/`upload`/`Upload ` trailing space). Converted `data/uploads/20260707/raw/*.xlsx` → `processed/*.csv` (drop blank-id rows incl. 988 in LogD, preserve `<`/`>` qualifiers, ISO dates, drop stray empty-header col); see `data/uploads/20260707/report.md`. All 5 processed CSVs validate `mapping_ok=True`. A stale/mismatched CDD template surfaces as HTTP 422 `"Provided mapping template does not match file."` (import_to_protocol.py now writes 400/422 bodies to a local `<file>.slurp_error.txt`; the error JSON includes a `web_url` to the mapping editor). **DONE:** all 5 WuXi files committed — MDR1, plus the 3 ADME via rebuilt `*_GT` templates.
   - **Drag-drop import web UI — BUILT & TESTED (2026-07-08):** FastAPI local webapp (`webapp/`), localhost-only, reskin of the `From XLS to CDD upload (ADME).html` tool (same palette/fonts, drag-drop + dynamic list). Flow: drop WuXi `.xlsx` → backend extracts the `Upload` tab, converts (blank-id drop, ISO dates, `<`/`>` qualifier reconstruction via openpyxl number_format, MDR1-only identifier rename), auto-splits microsomal by `Species` → per-species submission units → **column-signature protocol detection** → `check_mapping` per unit. Table shows one row per submission unit (an MMS file → 2 rows) with an editable protocol dropdown; **Submit button grey→green once every row's match is confirmed** (`mapping_ok` + non-unknown pid). One batch Submit for all confirmed rows → `submit_slurp` each → progress div polls `state` (surfaces the 422 template-mismatch + `web_url` as a "fix mapping" link). **Decisions:** detection = column signature (not filename); microsomal split in-app; staging CSVs in scratch only (nothing written to the repo); token stays server-side; localhost bind only. A pure `file://` HTML→CDD `fetch()` was ruled out earlier (CORS: null origin + `X-CDD-Token` preflight CDD won't approve) — hence the local server. **New modules:** `python/convert_upload.py` (reusable converter, consolidates the ad-hoc raw→processed logic + `split_species`), `python/detect_protocol.py` (signature scoring), `webapp/app.py` (endpoints: `/api/protocols`, `/api/upload`, `/api/recheck`, `/api/submit`, `/api/status`); `import_to_protocol.py` core funcs refactored to raise/return instead of `sys.exit` (`SlurpError`, `slurp_status`, `evaluate_mapping`; CLI stays a thin wrapper). **Caveats:** microsomal templates (`Microsomal stability - human/mouse`) + identifier (`Compound ID`+`Batch No`) *were* the OLD format — RESOLVED, see next. **New-format microsomal migration DONE (2026-07-09):** a new WuXi MMS report (Human/Mouse, `Molecule-Batch ID`) had three repo-side blockers, all now fixed and the file imported to CDD end-to-end via the webapp. The blockers were: (a) **mis-detected as LogD** — 88861/88862 scored top recall (0.70) but `id_ok=False` because config identifier was still `Compound ID`+`Batch No` while the file ships `Molecule-Batch ID`; fixed by setting both blocks' `identifiers` → `{'batch_id': 'Molecule-Batch ID'}` (detection now `species_group`, conf 1.0). (b) **`_x000D_` header escaping** — new microsomal multi-line headers arrived as `CLint (raw)_x000D_\n(μL/min/mg)` / `Remaining_x000D_\n(...)`; openpyxl leaves the OOXML `_xHHHH_` escape literal and `_norm` only collapses real whitespace, so those 3 readouts missed. Fixed in `convert_upload.py`: new `_unescape_ooxml()` (regex `_x([0-9A-Fa-f]{4})_`→`chr`) applied to the header **and** string cell values; the header build now also `_norm`-collapses so processed CSVs get clean single-line headers (no embedded CR/LF; RFC-4180 valid but visually confusing before). Recall 0.70→1.0, `mapping_ok=True`. (c) **stale templates 422'd** — rebuilt by hand in the CDD UI → saved `HLM_GT` (88861) / `MLM_GT` (88862) → updated `mapping_template` in config (same one-time dance as the ADME three). Mappings verified column-for-column incl. `species`→Species, `Comment`→Serac Comment. **All 35 tests still pass.** Split CSVs live at `data/uploads/20260709/processed/*_Human.csv` / `*_Mouse.csv` (4 rows each). Webapp verified end-to-end: dropping the single MMS `.xlsx` splits into 2 ready units (Human→88861, Mouse→88862) and submits each as a separate slurp — both **committed 2026-07-09**. NOTE: the webapp loads config + modules once at startup — restart it after any config/code change. hlm/mlm can't be told apart by columns (identical readouts) — resolved by the `Species` value at split time. New deps: `fastapi`, `uvicorn[standard]`, `python-multipart` (into the `cdd` venv + requirements.txt, never base). **Run:** `cdd/bin/python webapp/app.py` (from repo root) → http://127.0.0.1:8000 (needs a read/write `~/.cdd_token` for submit). **Tested (2026-07-08):** page + all endpoints; LogD/MDR1 upload → correct detection (MDR1 `renamed_identifier`), recheck→wrong pid flips to not-ready, submit-guard blocks not-ready with no CDD call, synthetic microsomal xlsx splits Human→88861 / Mouse→88862 both ready. Live submit NOT re-fired at the already-committed 5 files (would create duplicate runs); the submit path reuses the same `submit_slurp` that committed them via CLI.
+
+## Handover — open items (2026-11-30)
+
+**Read first:** CLAUDE.md (privacy rules) and this list. Report FILE NAMES carry compound ids: print them
+through `sed -E 's/[A-Z]{2,4}-[0-9]{6,8}(-[0-9]{1,3})?/<CID>/g'`. Never use `\b` in that pattern: `_` is a word
+character, so `RPK_SRB-…` passed through unredacted once (2026-11-30). Never name a compound id in a reply.
+
+**Uncommitted work since 932a59a (2026-11-27):** config (Rat PK 139056 / 139057 + templates; `species: Mouse` on
+the 4 Mouse PK blocks), `detect_protocol` / `convert_upload` / `webapp/app.py` / `mpk_to_upload` (Species + Route
+split), tests (122 pass), README, `static/verify_file.html`, this wiki. Commit only when the operator asks.
+**Restart the webapp** after this change: it loads config and code once at start.
+
+**Open items (CDD state checked 2026-11-30, counts only):**
+1. **RPK 2026111602** (`data/uploads/20261130_RPK`): IV `ready`, PO blocked by `ND` in the .xlsx. The operator
+   blanks it, then drops the report (or imports its 2 CSVs with the RPK templates). Expected then: 139056 = 2 rows,
+   139057 = 2 rows. Verify cell by cell (see Reusable functions: post-import cell check).
+2. **Send WuXi the current `static/verify_file.html`.** Their copy predates 2026-11-26 (no single-compound entry,
+   no Rat).
+3. **Mouse PK legacy batch `20261126_MPKS/corrected_xlxs` (4 copies, 5 IV / 8 PO rows) is NOT in CDD:** 138986 has
+   9 rows, 138987 13 rows (= the 20261125 batch only). After the upload expect 14 / 21; then verify.
+4. **CHROMLOGD 138435 = 397 rows in 2 runs:** v2 377/377 and "20 cpds" 20/20 match the corrected copies; the Nov-12
+   run is gone (0 matches). **Still missing: the 2 shake-flask rows** (`corrected_xlxs/…Nov-25-2026.xlsx`). `R2` is
+   still required (S is not), so the operator must un-require R2 first, then upload that copy. EPSA 138427: 397 rows,
+   complete (the 2 NA rows are not uploadable).
+5. Mouse PK cassette 2026110901: still waits on WuXi (the known formulation WARN).
+6. Offered, not taken: Mouse PK `Species` -> PickList `Mouse` (convert IN PLACE so the readout ids stay); verify-page
+   entries for EPSA / ChromLogD; a `Method` readout for the shake-flask ChromLogD rows; `check_cdd_commit.load_units`
+   handles only species groups and single files (no route / species+route groups); a webapp verify-retry button;
+   the HMS/MMS required-NA decision.
+
+**Scratchpad scripts are session-only** (cleared on reboot): `stage_files.py` (dry staging through
+`webapp.upload`, prints status per unit), `rpk_route_csvs.py`, `rpk_template_audit.py`, `chrom_state.py`,
+`verify_core.mjs` (the page `<script>` cut at "Browser glue" + an export line) with `test_verify.mjs` (9-file page
+regression). Each method is described in its wiki section; re-create the script when needed.
 
 ## CRO-facing format checker (static/verify_file.html, 2026-09-14)
 - **Purpose:** stop bad WuXi reports at the source. A **standalone single-file HTML** we email to WuXi; they drop a report on it and it validates the workbook against our upload convention BEFORE sending. Shifts the format fight left — we stop discovering breakage at import time.
@@ -1880,6 +1914,55 @@ copy: detects 138435, live check `R2 required-empty` 2 until R2 is un-required);
 rows; 397 already in CDD -> nothing to upload). **The big ChromLogD reports stage slowly: ~4.5 min, 2–3.5 GB RAM**
 (report tabs formatted to ~1M rows, ~85 MB XML each, plus one CDD batch lookup per row).
 
+**State on 2026-11-30 (checked against CDD):** Nov-12 run deleted; v2 (377) and 20 cpds (20) uploaded, every cell
+matches; the 2 shake-flask rows are still missing because `R2` is still required. See the handover list.
+
+## Rat PK Single — 139056 IV / 139057 PO; detection splits on Species + Route (2026-11-30)
+
+**Trigger:** WuXi's first RPK report failed the verify page. They used an OLD page copy ("Mouse PK (IV + PO)",
+cassette only, requires `Analyte`). The current page also accepted only `Species` = `Mouse`, and the file had
+`ND` in `Tlast` (correct fail; the operator told WuXi to leave the cell empty, and blanks it in these 2 files).
+
+**Decision (operator):** separate Rat PK protocols (option A), not one shared mouse+rat pair. Operator created
+`Rat PK Single IV` 139056 / `Rat PK Single PO` 139057 as copies of Mouse PK Single (23 readouts, FBXO31, DMPK),
+with **`Species` a required PickList holding `Rat` only** (Route pick lists `IV bolus` / `PO`). Mouse PK
+`Species` stays Text. Config ids generated by CDD readout NAME from the mouse blocks: 23/23 per protocol.
+Templates `RPK_Single_IV_GT` / `RPK_Single_PO_GT` built from the first upload (see below).
+
+**Why a code change:** the rat copies share every column AND the Route values with Mouse PK Single, and detection
+split on ONE key only, so rat and mouse files would collide. Now `detect` splits a tied group on **all** split keys
+its blocks carry: `species+route_group`, with `split_keys` / `split_pids` (`{(species, route): pid}`); one-key groups
+keep `<key>_pids` as before. The 4 Mouse PK blocks got `species: Mouse`, so Mouse PK files split on (Mouse, route)
+too. **Safety gain:** a rat row matches no mouse block -> `needs-selection`, never a silent mouse import (before
+the rat blocks existed, the real RPK file went to the Mouse PK Single pair — checked). Colliding split values ->
+`ambiguous`, not the last block read. `convert_upload.split_rows(header, rows, columns)` nests `split_species`;
+the webapp's generic `_group` branch uses it (unit label `species: Rat, route: PO`). `check_cdd_commit.load_units`
+still handles only species groups and single (unchanged gap, also for route groups before).
+`mpk_to_upload`: new `report_species` (from `species_pattern`); the CLI fills the blocks of the report's `dosing:`
+AND `species:`, so a rat report never overwrites the mouse `_IV_bolus_upl.csv`.
+
+**The 2 RPK reports (`data/uploads/20261130_RPK`):** WuXi's own Upload tab, single-compound layout (24 columns),
+2 rows each (IV + PO), Species `Rat`, Strain `SD`, Gender `Male`; 1 `ND` (PO Tlast) per file. Versus our converter:
+equal except `Dosing Volume` (WuXi fills it, the converter cannot) and the vehicle (WuXi drops `, clear solution`).
+**Template CSVs (2026-11-30):** 4 route CSVs beside the reports (`<report>_IV_bolus_upl.csv` / `_PO_upl.csv`), built
+from WuXi's tab with the webapp's own staging steps; == the tab cell for cell except PO `Tlast` `ND` -> blank;
+`invalid_cells` against the live 139056 / 139057 definitions = none. Script: scratchpad `rpk_route_csvs.py`.
+
+**Templates DONE (operator, 2026-11-30):** `RPK_Single_IV_GT` (62969) binds only 139056, `RPK_Single_PO_GT` (62970)
+only 139057; 24 header mappings each = 23 readout ids == config + `Molecule-Batch ID` -> batch identifier. First
+imports: 2026111601 IV and PO, 1 row / 1 run each, 23/23 cells equal to the CSV. Dry staging: 2026111601 units
+`already-uploaded`; **2026111602 IV `ready`, PO `invalid-values` (the `ND` still in the .xlsx)** — that one unit
+disables Submit for the whole drop until the operator blanks it (or imports the 2026111602 CSVs with the templates).
+
+**Verified:** 122 tests (6 new; the uniqueness test now checks all split values together, mutation-checked); dry
+staging on the real endpoint — mouse single + cassette `already-uploaded` as before, RPK -> 139056 / 139057
+`needs-selection` (no template); converter dry run picks Rat / Mouse / cassette blocks correctly; verify page:
+single-compound entry renamed `Mouse or rat PK single compound`, Species `Mouse`/`Rat` (cassette stays `Mouse`);
+RPK files fail only on `ND`; 24 mouse copies pass; regression harness 9/9.
+
+_[config 139056 / 139057 + `species:` on MPK blocks; detect_protocol.detect; convert_upload.split_rows;
+webapp/app.py upload; mpk_to_upload.report_species; SpeciesRouteSplitTests; static/verify_file.html]_
+
 ## Post-commit verification (check_cdd_commit.py, 2026-07-16)
 - **Purpose:** automate the manual "did it really upload?" check. For each committed workbook: detect protocol (+ species split) → fetch CDD protocol data → per compound, confirm a committed row EXISTS and numeric readout VALUES match. Webapp runs it automatically after commit (`POST /api/verify`) and flips rows + the Submit button to **azure "SUCCESS"** (`--azure #2f7bb5`); CLI returns SUCCESS/fail exit code.
 - **Match key (verified 2026-07-16):** file `Molecule-Batch ID` == CDD batch `molecule_batch_identifier`. Protocol-data rows carry `batch` as a **numeric id**, not the SRB string — map via `GET /vaults/{v}/batches?batches=id1,id2` → `molecule_batch_identifier`. (`molecule` and `run` are also numeric ids.)
@@ -1925,16 +2008,25 @@ rows; 397 already in CDD -> nothing to upload). **The big ChromLogD reports stag
 ## Where things live
 - **Scripts:** `python/{get_library,download_cdd_structures,import_to_protocol,get_protocol_data,convert_dataset,split_species,convert_upload,detect_protocol,notify,mpk_to_upload}.py`. Shared auth primitives (`load_token`, `make_session`, `API_BASE`, `get_with_retry`) live in `get_library.py` and are imported by `import_to_protocol.py` + `get_protocol_data.py`. `split_species.py`, `convert_upload.py`, `detect_protocol.py`, `notify.py` are offline (no CDD auth/network; `notify.py` does hit SMTP when enabled).
 - **Webapp:** `webapp/app.py` (FastAPI, localhost-only) + `webapp/static/{index.html,app.js}`. Adds `python/` to `sys.path` to reuse the CLI modules; run from repo root: `conda activate cdd && python webapp/app.py`. Endpoints: `/api/protocols`, `/api/upload`, `/api/recheck`, `/api/submit`, `/api/status`, `/api/summary` (per-compound rollup), `/api/email-summary`. Loads config + modules ONCE at startup — restart after any config/code change. Frontend `app.js` is included with a `?v=YYYY-MM-DD` cache-buster in index.html — **bump it whenever app.js changes**, else browsers serve a stale cached app.js (symptom: a new server status like `already-uploaded` renders as the fallback "needs protocol" because old JS lacks the branch). Users pick up a version bump after one hard-refresh. Staging in a temp dir, cleared on exit. Deps in `requirements.txt`: fastapi, uvicorn[standard], python-multipart.
-- **Config:** `config/config.yaml` (vault id + per-protocol Slurps mappings; microsomal blocks carry a `species:` hint for the webapp's species→PID split; each importable block has a `label:` for the summary table; top-level `notifications:` block for email). Protocol keys are **ints**.
+- **Config:** `config/config.yaml` (vault id + per-protocol Slurps mappings; blocks that share a column set carry split values (`species:` / `route:` / `cell_line:`) for the webapp's value→PID split — PK blocks carry species AND route; each importable block has a `label:` for the summary table; top-level `notifications:` block for email). Protocol keys are **ints**.
 - **Docs:** `docs/documentation.md` (get_library full reference), `docs/download_cdd_structures.md`, `docs/import_to_protocol.md`, `docs/get_protocol_data.md`. README links all.
 - **Notebooks:** `vignettes/Sample_library_download.ipynb` (export walkthrough), `vignettes/convert_dataset.ipynb` (MDR1 pivot), `vignettes/sample_protocol_download.ipynb` (assay-data extraction walkthrough; kernel `cdd`, pass `config_path='../config/config.yaml'`).
-- **Tests:** `tests/test_convert_dataset.py` (stdlib `unittest`, ~35 tests, hermetic — synthetic `TEST-XXXX`, public SMILES only). Run `python -m unittest discover tests -v`.
+- **Tests:** `tests/test_convert_dataset.py` (stdlib `unittest`, 122 tests on 2026-11-30, hermetic — synthetic `TEST-XXXX`, public SMILES only). Run `python -m unittest tests.test_convert_dataset` with the `cdd` env python (no pytest installed).
 - **Deliverables for the CRO (Wuxi):** `output/Wuxi_mdr1_instructions.txt`, `output/Wuxi_mdr1_template.xlsx`.
 - **Local-only (gitignored):** `data/`, `output/`.
 - **Dependencies:** `requirements.txt` — pandas 3.0.3, requests, ipykernel, tqdm, openpyxl, PyYAML 6.0.3, fastapi, uvicorn[standard], python-multipart. Email uses only the stdlib (`smtplib`/`email`) — no new dep. **Environment (2026-07-13): now a conda env `cdd` (Python 3.12)**, not the old venv — `conda activate cdd` then `python …`. The stale `cdd/` venv dir may still sit in the repo root (unused; removal not yet authorized). A `cdd` env created via `conda create` must actually finish installing Python — a half-created (metadata-only) env silently falls back to system pip (PEP 668 externally-managed error); verify with `which python` → `.../envs/cdd/bin/python`.
 - **Secrets (chmod 600, never committed):** `~/.cdd_token` (CDD API token, read/write needed for import), `~/.MS_pwd.txt` (Outlook SMTP app password; path set by `notifications.password_file`).
 
 ## Reusable functions (reach for these first)
+- **Split on several columns (2026-11-30):** `detect_protocol.detect(header, config)` gives `split_keys` + `split_pids`
+  (`{(species, route): pid}`) for every group; `convert_upload.split_rows(header, rows, ["species", "route"])` ->
+  `[((values), rows)]`. Match values with `convert_upload.split_key` (case, spaces, NFKC). `mpk_to_upload.report_species`
+  reads the Species from a PK report's species text.
+- **Template binding audit:** `GET /vaults/7108/mapping_templates` (bare list) -> find by name -> `GET .../<id>`;
+  each `header_mappings` item is `{header, definition}`, a readout `definition` carries `id` + `protocol_name`, the
+  identifier is `InternalFieldDefinition::MoleculeBatchIdentifier`. Check: every id == config, one protocol only.
+- **Post-import cell check:** `check_cdd_commit.cdd_lookup(session, 7108, pid)` + `check_unit(unit, lookup, block,
+  tol, rel)` on a unit `{header, rows}` (e.g. a route CSV) -> matched / missing / mismatch columns. Print counts only.
 - **Export:** `get_library.get_df(vault, collections, columns=…)` → DataFrame; `collections=[]` for all. `--list-fields` dumps every available column per namespace (top-level / molecule_fields / batch_fields) with coverage counts.
 - **Discover protocols:** `import_to_protocol.py --list-protocols` (find a PID) / `--describe-protocol PID` (readout ids+names). `--check-mapping` validates a file against config offline.
 - **Cells CDD would reject (2026-11-16):** `get_protocol_data.readout_definitions(session, vault, pid)` → `{rid: {name, type, required}}` live; `convert_upload.invalid_cells(header, rows, block, defs)` → `[{column, problem: required-empty | text-in-number, rows, required, examples}]`. The webapp runs both at staging (status `invalid-values`).
