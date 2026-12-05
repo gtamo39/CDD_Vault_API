@@ -1530,6 +1530,75 @@ class AddUploadSheetTests(unittest.TestCase):
         self.assertIn("&lt; 5", x)
 
 
+class StreamingReadTests(unittest.TestCase):
+    """read_upload_sheet(read_only=True) streams the Upload tab alone and returns what the full parse
+    returns. ChromLogD / EPSA reports take 25-50 s to parse in full (2026-11-30)."""
+
+    def test_streaming_read_equals_full_read(self):
+        """A '<' qualifier format, a real date, a blank row and a second sheet read the same in both modes."""
+        import tempfile, openpyxl
+        from datetime import datetime
+        from convert_upload import read_upload_sheet
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "report.xlsx"
+            wb = openpyxl.Workbook()
+            wb.active.title = "Results"
+            wb["Results"].append(["x"] * 5)
+            ws = wb.create_sheet("Upload")
+            ws.append(["Batch", "Date", "LogD"])
+            ws.append(["TEST-0000001-001", datetime(2026, 1, 2), 0.5])
+            ws["C2"].number_format = "\\<0.00"
+            ws.append([None, None, None])
+            ws.append(["TEST-0000002-001", "20260103", 1.25])
+            wb.save(path)
+            full, stream = read_upload_sheet(path), read_upload_sheet(path, read_only=True)
+        # same header and rows, the blank row dropped in both
+        self.assertEqual(stream, full)
+        # the qualifier and the date are rebuilt in streaming mode too
+        self.assertEqual(stream[1][0][1:], ["2026-01-02", "< 0.50"])
+
+
+class CheckSampleTests(unittest.TestCase):
+    """check_cdd_commit.verify — a block's `check_sample: N` checks N random rows per unit and
+    `sample=0` checks every row. The operator asked for 10-row samples on EPSA / ChromLogD (2026-11-30)."""
+
+    def setUp(self):
+        import tempfile, yaml
+        from unittest import mock
+        import check_cdd_commit as ccc
+        from convert_upload import write_csv
+        self.ccc = ccc
+        self.dir = tempfile.TemporaryDirectory()
+        d = Path(self.dir.name)
+        self.cfg, self.csv = d / "config.yaml", d / "x.csv"
+        self.cfg.write_text(yaml.safe_dump({"protocols": {1: {
+            "name": "X", "check_sample": 10, "identifiers": {"batch_id": "Batch"}, "readouts": {"Value": 11}}}}))
+        rows = [[f"TEST-{i:07d}-001", i] for i in range(30)]
+        write_csv(self.csv, ["Batch", "Value"], rows)
+        lookup = {r[0]: [{"11": r[1]}] for r in rows}
+        for name, kw in (("make_session", {}), ("load_token", {}), ("cdd_lookup", {"return_value": lookup})):
+            p = mock.patch.object(ccc, name, **kw)
+            p.start()
+            self.addCleanup(p.stop)
+        self.addCleanup(self.dir.cleanup)
+
+    def run_verify(self, **kw):
+        return self.ccc.verify([str(self.csv)], config_path=str(self.cfg), write_report=False, verbose=False, **kw)
+
+    def test_block_sample_checks_n_random_rows(self):
+        """check_sample: 10 on a 30-row file checks 10 rows and still reports the 30."""
+        ok, out = self.run_verify()
+        unit = out[0]["units"][0]
+        # 10 checked, all found and equal, the file size reported
+        self.assertEqual((ok, unit["rows"], unit["checked"], unit["matched"]), (True, 30, 10, 10))
+
+    def test_sample_zero_checks_every_row(self):
+        """sample=0 overrides check_sample and checks the whole file."""
+        ok, out = self.run_verify(sample=0)
+        # every row checked
+        self.assertEqual(out[0]["units"][0]["checked"], 30)
+
+
 class CellLineSplitTests(unittest.TestCase):
     """MDR1-MDCK II (131399) and MDCK II (138368) share all 26 columns and differ only in the
     Cell line VALUE, so detection must form a cell-line group and route each row by that value."""
@@ -1679,6 +1748,109 @@ class InvalidCellsTests(unittest.TestCase):
         # the two errors CDD raised on 2026-11-16, in config order; empty comments pass
         self.assertEqual([(p['column'], p['problem']) for p in out],
                          [('T½ (min)', 'text-in-number'), ('Provider Name', 'required-empty')])
+
+
+class DosingProblemTests(unittest.TestCase):
+    """convert_upload.dosing_problem / count_titles — the webapp blocks a PK file unless the file name
+    ('cassette' in it, case ignored), the PK Report compound blocks, the Upload tab ('Analyte' column)
+    and the protocol's `dosing:` agree. Two cassette reports with a single-layout Upload tab went into
+    Mouse PK Single (2026-12-05); the operator then made 'cassette' in the file name a rule."""
+
+    SPEC = {"sheet": "PK Report", "block_title": "Pharmacokinetics of", "cassette_name": "cassette",
+            "fields": {"analyte": "Analyte"}}
+    CASSETTE = {"name": "Mouse PK Cassette IV", "dosing": "cassette", "report": SPEC}
+    SINGLE = {"name": "Mouse PK Single IV", "dosing": "single", "report": SPEC}
+    CAS_TAB = ["Molecule-Batch ID", "Route", "Analyte"]
+    SGL_TAB = ["Molecule-Batch ID", "Route"]
+
+    def test_agreeing_signals_pass(self):
+        """All cassette, all single, or no PK Report sheet with the rest agreeing."""
+        from convert_upload import dosing_problem
+        # a cassette file, a single file, and a single file without a PK Report
+        self.assertIsNone(dosing_problem(self.CASSETTE, "S_MPK_Cassette_4_in_1.xlsx", self.CAS_TAB, 4))
+        self.assertIsNone(dosing_problem(self.SINGLE, "S_MPK_TEST-0000001.xlsx", self.SGL_TAB, 1))
+        self.assertIsNone(dosing_problem(self.SINGLE, "S_MPK_TEST-0000001.xlsx", self.SGL_TAB, None))
+
+    def test_cassette_report_with_single_layout_is_blocked(self):
+        """The 2026-12-04 files: name and PK Report say cassette, the Upload tab has no Analyte column."""
+        from convert_upload import dosing_problem
+        p = dosing_problem(self.SINGLE, "S_MPK_cassette_4_in_1.xlsx", self.SGL_TAB, 4)
+        # every signal is named with its evidence
+        for part in ("file name: cassette (has 'cassette')", "PK Report: cassette (4 compounds)",
+                     "Upload tab: single (no 'Analyte' column)"):
+            self.assertIn(part, p)
+        # the protocol agrees with the tab, so it is not repeated
+        self.assertNotIn("protocol:", p)
+
+    def test_cassette_needs_the_word_in_the_name(self):
+        """A cassette file named '4 compounds' blocks; the word matches in any case."""
+        from convert_upload import dosing_problem
+        # no 'cassette' in the name
+        self.assertIn("file name: single (no 'cassette')",
+                      dosing_problem(self.CASSETTE, "S_MPK_4_compounds.xlsx", self.CAS_TAB, 4))
+        # upper case passes
+        self.assertIsNone(dosing_problem(self.CASSETTE, "S_MPK_CASSETTE.xlsx", self.CAS_TAB, 4))
+
+    def test_single_file_must_not_say_cassette(self):
+        """A single file named 'cassette' blocks; without a PK Report the message has no PK Report part."""
+        from convert_upload import dosing_problem
+        p = dosing_problem(self.SINGLE, "S_MPK_cassette.xlsx", self.SGL_TAB, None)
+        # the name disagrees, and the absent report is not mentioned
+        self.assertIn("file name: cassette", p)
+        self.assertNotIn("PK Report", p)
+
+    def test_pk_report_alone_can_block(self):
+        """Name and tab agree, but the PK Report disagrees."""
+        from convert_upload import dosing_problem
+        # 4 compound blocks in a single file
+        self.assertIn("PK Report: cassette (4 compounds)", dosing_problem(self.SINGLE, "S_MPK_TEST.xlsx", self.SGL_TAB, 4))
+        # 1 block in a cassette file, in the singular
+        self.assertIn("PK Report: single (1 compound)", dosing_problem(self.CASSETTE, "S_MPK_cassette.xlsx", self.CAS_TAB, 1))
+
+    def test_manual_pick_must_fit_the_tab(self):
+        """A cassette protocol picked for a tab without Analyte blocks, although name and report agree:
+        evaluate_mapping accepts the missing column, so the rows would go in without Analyte."""
+        from convert_upload import dosing_problem
+        p = dosing_problem(self.CASSETTE, "S_MPK_cassette.xlsx", self.SGL_TAB, 4)
+        # the tab and the picked protocol are both named
+        self.assertIn("Upload tab: single (no 'Analyte' column); protocol: cassette (Mouse PK Cassette IV)", p)
+
+    def test_block_without_dosing_is_not_checked(self):
+        """A non-PK block (no `dosing:`) passes whatever the file name and report say."""
+        from convert_upload import dosing_problem
+        # e.g. a ChromLogD block and a file name that holds 'cassette'
+        self.assertIsNone(dosing_problem({"name": "CHROMLOGD"}, "cassette.xlsx", self.SGL_TAB, 4))
+
+    def test_count_titles_streams_column_b(self):
+        """count_titles counts column-B cells that start with the title, whitespace collapsed; a title
+        in another column does not count; a workbook without the sheet gives None."""
+        import tempfile, openpyxl
+        from convert_upload import count_titles
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "report.xlsx"
+            wb = openpyxl.Workbook()
+            wb.active.title = "Upload"
+            ws = wb.create_sheet("PK Report")
+            ws["B2"], ws["B5"], ws["B9"] = "Study No.", "Pharmacokinetics of\nTEST-0000001", "Pharmacokinetics  of TEST-0000002"
+            ws["C12"], ws["B30"] = "Pharmacokinetics of TEST-0000003", "PK Parameters"
+            wb.save(path)
+            got = count_titles(path, "PK Report", "Pharmacokinetics of"), count_titles(path, "Dose", "Pharmacokinetics of")
+        # two blocks in column B, none in a missing sheet
+        self.assertEqual(got, (2, None))
+
+    def test_real_config_blocks_the_misfiled_case(self):
+        """config.yaml: every `dosing:` block reads the word 'cassette'; Mouse PK Single IV blocks a
+        cassette-named file with 4 compound blocks, and Mouse PK Cassette IV takes it with its own columns."""
+        import import_to_protocol as itp
+        from convert_upload import dosing_problem
+        protos = itp.load_config(str(ROOT / "config" / "config.yaml"))["protocols"]
+        pk = [b for b in protos.values() if b.get("dosing")]
+        tab = lambda pid: ["Molecule-Batch ID", *protos[pid]["readouts"]]
+        # the six PK blocks share the keyword
+        self.assertEqual((len(pk), {b["report"]["cassette_name"] for b in pk}), (6, {"cassette"}))
+        # the 2026-12-04 case, then the corrected copy
+        self.assertIsNotNone(dosing_problem(protos[138986], "S_MPK_cassette_4_in_1.xlsx", tab(138986), 4))
+        self.assertIsNone(dosing_problem(protos[137872], "S_MPK_cassette_4_in_1.xlsx", tab(137872), 4))
 
 
 class ReadoutDefinitionsTests(unittest.TestCase):

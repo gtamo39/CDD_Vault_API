@@ -33,7 +33,7 @@ function protocolSelect(u){
   for (const p of PROTOCOLS) sel.add(new Option(`${p.name} (${p.pid})`, String(p.pid)));
   sel.value = u.protocol_pid ? String(u.protocol_pid) : "";
   if (!u.protocol_pid) blank.selected = true;
-  sel.disabled = (u.status === "error") || !!SLURP[u.file_id];
+  sel.disabled = (u.status === "error") || (u.status === "dosing-mismatch") || !!SLURP[u.file_id];
   sel.onchange = () => recheck(u.file_id, sel.value);
   return sel;
 }
@@ -54,6 +54,8 @@ function statusCell(u){
     tag.className = "tag err"; tag.textContent = "unknown batch id";
   } else if (u.status === "invalid-values"){
     tag.className = "tag err"; tag.textContent = "invalid values";
+  } else if (u.status === "dosing-mismatch"){
+    tag.className = "tag err"; tag.textContent = "cassette mismatch";
   } else if (u.status === "error"){
     tag.className = "tag err"; tag.textContent = "error";
   } else {
@@ -64,6 +66,7 @@ function statusCell(u){
   const notes = [];
   if (u.status === "already-uploaded") notes.push("identical data already in CDD — will be skipped");
   if (u.status === "error") notes.push(u.protocol_name || "no Upload tab");
+  if (u.status === "dosing-mismatch") notes.push(u.problem, "fix the file, then drop it again");
   if (u.unknown_batches && u.unknown_batches.length){
     const n = u.unknown_batches.length, ex = u.unknown_batches.slice(0, 3).join(", ");
     notes.push(n + " batch id(s) not in CDD — CDD would reject the whole file: " + ex +
@@ -129,7 +132,7 @@ function updateGate(){
   if (UNITS.length === 0){ gateEl.textContent = ""; return; }
   if (!allResolved){
     const open = UNITS.filter(u => !resolved(u));
-    const fix = open.filter(u => u.status === "invalid-values" || u.status === "unknown-batches").length;
+    const fix = open.filter(u => ["invalid-values", "unknown-batches", "dosing-mismatch"].includes(u.status)).length;
     gateEl.textContent = `${open.length} of ${UNITS.length} row(s) need `
       + (fix === open.length ? "a fix in the file" : fix ? "a fix in the file or a protocol" : "a protocol");
   } else if (readyN === 0){

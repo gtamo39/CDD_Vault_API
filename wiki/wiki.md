@@ -1,5 +1,5 @@
 # CDD_Vault_API — project wiki
-_Updated: 2026-11-30. Durable, aggregate memory of this repo — read at session start. Aggregate only: no SMILES / compound IDs / per-compound values._
+_Updated: 2026-12-05. Durable, aggregate memory of this repo — read at session start. Aggregate only: no SMILES / compound IDs / per-compound values._
 
 ## Where we are now
 - **Purpose:** local-only tooling around the CDD Vault REST API (vault **7108**) — export collections, download structure PNGs, bulk-import assay data into protocols, and reshape CRO data for upload.
@@ -34,32 +34,51 @@ _Updated: 2026-11-30. Durable, aggregate memory of this repo — read at session
 **Read first:** CLAUDE.md (privacy rules) and this list. Report FILE NAMES carry compound ids: print them
 through `sed -E 's/[A-Z]{2,4}-[0-9]{6,8}(-[0-9]{1,3})?/<CID>/g'`. Never use `\b` in that pattern: `_` is a word
 character, so `RPK_SRB-…` passed through unredacted once (2026-11-30). Never name a compound id in a reply.
+**ChromLogD / EPSA checks use a random sample of 10 rows (operator, 2026-11-30):** run
+`python python/check_cdd_commit.py <files>` — config `check_sample: 10` on 138427 / 138435 does the sampling, and
+the tool streams the Upload tab. Ad-hoc scripts: `read_upload_sheet(p, read_only=True)` + 10 random rows. Never
+parse a whole ChromLogD / EPSA workbook in a check (see Decisions: checks of big reports).
 
-**Uncommitted work since 932a59a (2026-11-27):** config (Rat PK 139056 / 139057 + templates; `species: Mouse` on
-the 4 Mouse PK blocks), `detect_protocol` / `convert_upload` / `webapp/app.py` / `mpk_to_upload` (Species + Route
-split), tests (122 pass), README, `static/verify_file.html`, this wiki. Commit only when the operator asks.
+**Committed by the operator: `334716d` "added RPK Single"** (Rat PK 139056 / 139057 + templates, `species: Mouse`
+on the 4 Mouse PK blocks, the Species + Route split in `detect_protocol` / `convert_upload` / `webapp/app.py` /
+`mpk_to_upload`, verify page, README, wiki). **Uncommitted since 334716d:** `read_upload_sheet(read_only=)`,
+`check_cdd_commit` sample + streaming read, config `check_sample`; the **cassette guard** (config
+`report.cassette_name`, `convert_upload.count_titles` / `dosing_problem`, webapp status `dosing-mismatch`, 2026-12-05);
+tests (134 pass), README, this wiki. Commit only when the operator asks.
 **Restart the webapp** after this change: it loads config and code once at start.
 
-**Open items (CDD state checked 2026-11-30, counts only):**
-1. **RPK 2026111602** (`data/uploads/20261130_RPK`): IV `ready`, PO blocked by `ND` in the .xlsx. The operator
+**Open items (CDD state checked 2026-11-30; Mouse PK rechecked 2026-12-05; counts only):**
+1. **Cassette files misfiled to Mouse PK Single (2026-12-05):** delete runs 2304126 / 2304128 (138986) and
+   2304127 / 2304129 (138987), then drop `data/uploads/20261204/corrected_xlxs/` (2 copies, `Analyte` added) in the
+   webapp, then verify. The webapp cassette guard is in place since 2026-12-05 (see that section): the originals
+   now block as `dosing-mismatch`, the copies stage `ready`.
+2. **RPK 2026111602** (`data/uploads/20261130_RPK`): IV `ready`, PO blocked by `ND` in the .xlsx. The operator
    blanks it, then drops the report (or imports its 2 CSVs with the RPK templates). Expected then: 139056 = 2 rows,
    139057 = 2 rows. Verify cell by cell (see Reusable functions: post-import cell check).
-2. **Send WuXi the current `static/verify_file.html`.** Their copy predates 2026-11-26 (no single-compound entry,
+3. **Send WuXi the current `static/verify_file.html`.** Their copy predates 2026-11-26 (no single-compound entry,
    no Rat).
-3. **Mouse PK legacy batch `20261126_MPKS/corrected_xlxs` (4 copies, 5 IV / 8 PO rows) is NOT in CDD:** 138986 has
-   9 rows, 138987 13 rows (= the 20261125 batch only). After the upload expect 14 / 21; then verify.
-4. **CHROMLOGD 138435 = 397 rows in 2 runs:** v2 377/377 and "20 cpds" 20/20 match the corrected copies; the Nov-12
+4. **Mouse PK legacy batch `20261126_MPKS/corrected_xlxs` (4 copies, 5 IV / 8 PO rows) is NOT in CDD (0 rows, rechecked
+   2026-12-05); the 20261125 batch is complete (9 / 13). After the run deletion in item 1 and this upload,
+   expect 138986 = 15, 138987 = 22; then verify.
+5. **CHROMLOGD 138435 = 397 rows in 2 runs:** v2 377/377 and "20 cpds" 20/20 match the corrected copies; the Nov-12
    run is gone (0 matches). **Still missing: the 2 shake-flask rows** (`corrected_xlxs/…Nov-25-2026.xlsx`). `R2` is
    still required (S is not), so the operator must un-require R2 first, then upload that copy. EPSA 138427: 397 rows,
    complete (the 2 NA rows are not uploadable).
-5. Mouse PK cassette 2026110901: still waits on WuXi (the known formulation WARN).
-6. Offered, not taken: Mouse PK `Species` -> PickList `Mouse` (convert IN PLACE so the readout ids stay); verify-page
+6. Mouse PK cassette 2026110901: still waits on WuXi (the known formulation WARN).
+7. **Decided (operator, 2026-11-30): leave as is** — `check_sample` stays 10, and the webapp keeps the full-workbook
+   read at staging. Do not offer these again.
+8. Offered, not taken: Mouse PK `Species` -> PickList `Mouse` (convert IN PLACE so the readout ids stay); verify-page
    entries for EPSA / ChromLogD; a `Method` readout for the shake-flask ChromLogD rows; `check_cdd_commit.load_units`
    handles only species groups and single files (no route / species+route groups); a webapp verify-retry button;
    the HMS/MMS required-NA decision.
+9. **Tell WuXi the cassette rules (2026-12-05):** a cassette file name holds `cassette`, a single one does not, and a
+   cassette Upload tab keeps the `Analyte` column. The webapp now blocks any other PK file.
+10. **Verify page, proposal only (example given 2026-12-05):** fail a PK file whose name and Upload tab disagree on
+   cassette, and a single-layout tab with more than one batch id. Waits on the operator; do not build it unasked.
 
 **Scratchpad scripts are session-only** (cleared on reboot): `stage_files.py` (dry staging through
-`webapp.upload`, prints status per unit), `rpk_route_csvs.py`, `rpk_template_audit.py`, `chrom_state.py`,
+`webapp.upload`, prints status per unit), `rpk_route_csvs.py`, `rpk_template_audit.py`, `chrom_state.py` (superseded
+by `check_cdd_commit.py`), `ro_equal.py` (full vs streaming read on all workbooks),
 `verify_core.mjs` (the page `<script>` cut at "Browser glue" + an export line) with `test_verify.mjs` (9-file page
 regression). Each method is described in its wiki section; re-create the script when needed.
 
@@ -1963,6 +1982,59 @@ RPK files fail only on `ND`; 24 mouse copies pass; regression harness 9/9.
 _[config 139056 / 139057 + `species:` on MPK blocks; detect_protocol.detect; convert_upload.split_rows;
 webapp/app.py upload; mpk_to_upload.report_species; SpeciesRouteSplitTests; static/verify_file.html]_
 
+## Cassette reports with a single-layout Upload tab -> misfiled to Mouse PK Single (2026-12-05)
+
+**Files:** `data/uploads/20261204`, 2 WuXi cassette reports (2026111801, 2026111802, "4 in 1"), each 4 compounds x
+(IV, PO) = 8 rows. **WuXi's own Upload tab has the SINGLE layout: 24 columns, no `Analyte`.** The PK Report is a
+cassette: 4 compounds per dosing group, 4 "Pharmacokinetics of" blocks, `report_kind` = cassette.
+
+**Effect:** `Analyte` is the only column that tells the two layouts apart, so detection scored Mouse PK Single
+1.00 / 1.00 and the operator's webapp drop SUBMITTED both files there on 2026-12-04: 138986 runs 2304126 / 2304128,
+138987 runs 2304127 / 2304129, 4 rows each, holding only these files' rows, values equal. 0 rows in the cassette
+protocols. **The verify page passes both originals as "single compound"** — nothing in a 24-column tab marks a cassette.
+
+**Fix prepared:** `20261204/corrected_xlxs/` (2 copies). WuXi's tab renamed `Upload (WuXi)` (no formula or defined
+name points to it); a new `Upload` tab holds WuXi's rows in the cassette layout (25 columns) + `Analyte` from the
+converter, joined on (batch id, route) 8/8; Analyte == the batch's molecule id 8/8. Only change to WuXi's values: file
+1 `Dose (mg/kg)` text ("1.00") -> number. WuXi vs converter: only `Formulation` differs (WuXi drops ", clear
+solution"); WuXi already left ND cells empty. Checks: 1 part added, 0 lost, every other part byte-identical; dry
+staging 4 units `ready` on 137872 / 138367; verify page -> cassette, pass. Script: scratchpad `mpk_cassette_fix.py`.
+
+**Operator steps:** delete the 4 runs in CDD, drop the 2 copies in the webapp, then verify. Expected after both:
+138986 = 10 rows, 138987 = 14 (each = the 20261125 batch + runs 2304130 / 2304131, 1 row each, from a third report in
+the same 2026-12-04 drop — not part of this problem); 137872 / 138367 = 48 rows each.
+
+**Signals tested on all 54 PK report files in `data/uploads` (originals + copies, 2026-12-05, operator's idea):**
+* **File name** — the text after the second `MPK`/`RPK`: `cassette 4 in 1` (also `Cassette`, `4 in1`) or `4 compounds`
+  = cassette (24 files), a compound id = single (28 files): **52/52 right**. 2 files have no second `MPK` (an old test
+  file `older_MPK_with_upload.xlsx`, legacy 426354-2026062401): the rule must say *unknown*, never *single*.
+* **PK Report block count** (`Pharmacokinetics of` blocks = compounds measured; >1 = cassette): **54/54 right**.
+* **`report_kind`** (compounds per dosing group, the converter's rule): 50/54 — wrong on the 4 Elacridar files.
+* **`Analyte` column** (detection today): the signal that failed on 2026-12-04.
+Names are typed by hand, and filename detection was rejected on 2026-07-08 (column signature instead), so the name
+CHECKS and never decides: the guard below blocks a unit, it never re-routes one. Script: scratchpad `pk_name_rule.py`.
+
+**Decided and built (operator, 2026-12-05) — the webapp cassette guard.** A PK unit stages only if four signals agree:
+* the **file name** holds `cassette`, case ignored (config `report.cassette_name`). **Strict, the operator's rule: a
+  cassette name has the word, a single name does not.** `4 compounds` / `4 in1` without the word now count as single;
+* the **PK Report** block count (>1 = cassette; no PK Report sheet = no signal);
+* the **Upload tab**: the `Analyte` column = cassette;
+* the **protocol's `dosing:`**. This one also covers a manual pick: `evaluate_mapping` accepts MISSING columns, so a
+  cassette protocol picked for a tab without `Analyte` would otherwise stage `ready`.
+
+Else the status is **`dosing-mismatch`** (tag "cassette mismatch"): the message names each signal with its evidence
+(kinds and counts, no ids), the dropdown locks and Submit stays off. No auto-added `Analyte`, no converter change
+(operator). Code: `convert_upload.count_titles` (streams column B of one sheet) + `convert_upload.dosing_problem`;
+`webapp/app.py` counts the blocks before it deletes the raw file and keeps the count for `/api/recheck`.
+Tests: 9 `DosingProblemTests`, 134 pass.
+**Checked on every real upload:** streamed block count == full-read count on all 31 PK Report workbooks. 4 files block:
+the 2 `20261204` originals, and the 2 `20261109_MPK4/corrected_xlxs` copies named `4 compounds`. Those 2 are already in
+CDD (renamed copies stage `already-uploaded`), so rename them only if they are dropped again. 27 PK files pass (the 2
+`20261204` copies `ready`, the rest unchanged); the 47 non-PK files get no check. Recheck: a cassette protocol picked
+for a single file blocks. Scripts: scratchpad `pk_guard_check.py`, `guard_e2e.py`, `guard_recheck.py`, `guard_rename.py`.
+**Still open:** (b) the verify page — example given 2026-12-05, not built; (c) tell WuXi the two rules (a cassette
+Upload tab keeps `Analyte`; a cassette file name holds `cassette`).
+
 ## Post-commit verification (check_cdd_commit.py, 2026-07-16)
 - **Purpose:** automate the manual "did it really upload?" check. For each committed workbook: detect protocol (+ species split) → fetch CDD protocol data → per compound, confirm a committed row EXISTS and numeric readout VALUES match. Webapp runs it automatically after commit (`POST /api/verify`) and flips rows + the Submit button to **azure "SUCCESS"** (`--azure #2f7bb5`); CLI returns SUCCESS/fail exit code.
 - **Match key (verified 2026-07-16):** file `Molecule-Batch ID` == CDD batch `molecule_batch_identifier`. Protocol-data rows carry `batch` as a **numeric id**, not the SRB string — map via `GET /vaults/{v}/batches?batches=id1,id2` → `molecule_batch_identifier`. (`molecule` and `run` are also numeric ids.)
@@ -1984,6 +2056,19 @@ webapp/app.py upload; mpk_to_upload.report_species; SpeciesRouteSplitTests; stat
 - **Protocol data read path (2026-06-26):** `GET /vaults/{v}/protocols/{id}/data` → paginated rows `{id, molecule, batch, run, readouts:{<readout_id>:{value, outlier?}}}`; `GET /vaults/{v}/runs?protocols={id}` → `run_date` per run (for latest-per-compound); `GET /vaults/{v}/protocols/{id}` → readout_definitions (`id→name`). **Unlike the collection filter, `GET /vaults/{v}/molecules?molecules=id1,id2` IS honored** — returns exactly those molecules with `name`/`smiles`, so join SMILES by id (no full-vault walk needed).
 
 ## Decisions & conventions
+- **Cassette file names (operator, 2026-12-05):** a cassette PK file name holds `cassette` (case ignored); a
+  single-compound name does not. The webapp blocks a PK unit unless the name, the PK Report block count, the `Analyte`
+  column and the protocol's `dosing:` agree. See the cassette misfile section.
+- **Checks of big reports — ChromLogD / EPSA sample 10 rows (operator, 2026-11-30):** a full check of 4 ChromLogD
+  reports took ~9 min. **The time was the READ, not the row count:** `read_upload_sheet` parsed every sheet (report
+  tabs ~85 MB XML; 25-50 s and GBs of RAM per report), and comparing all rows after that is milliseconds.
+  `read_upload_sheet(path, read_only=True)` streams the Upload tab alone: same result on **105/105** real workbooks
+  (74 with an Upload tab), total read 176 s -> 17 s (`ro_equal.py`). `check_cdd_commit.read_file` now streams, and
+  `check_sample: 10` on EPSA / CHROMLOGD samples 10 random rows per unit (`--sample` overrides, 0 = all). Measured:
+  3 ChromLogD copies + the EPSA report = **9.4 s, 63 MB** sampled; **9.6 s** with every row. The webapp is unchanged:
+  it still parses the whole workbook at staging, and its post-commit check (`cdd_lookup` + `check_unit`, not
+  `verify`) covers every row. **EPSA caveat:** 2 of its 399 rows have NA results and were never uploaded, so a full
+  check reports `missing=2` (FAIL) and a 10-row sample hits one about 1 time in 20.
 - **PPB correction + re-upload workflow (2026-08-31, in `vignettes/convert_dataset.ipynb` last 6 cells):** re-extract the whole PPB (UC) protocol (PID **125963**) from CDD, correct, repackage for re-upload. Backup = documented `get_protocol_data.get_data(experiments=['ppb'])` (molecule-keyed, SMILES) → CSV. Upload frame = **batch-keyed** extraction (get_data lacks the Molecule-Batch ID needed as the upload identifier): `protocol_rows` + `run_dates` + `check_cdd_commit.fetch_batch_identifiers`/`cell_value`, latest run per batch, mapped back to the config `readouts` columns. **Corrections:** `%Unbound` NA→0, `%Bound` NA→100; round `%Unbound`/`%Bound`/`%Remaining` to 1 decimal (`%Remaining` NA left as-is). Output = `Upload`-tab xlsx in `data/uploads/20260831/`. **PPB upload columns / readout ids (125963, template PPB_GT):** `Molecule-Batch ID`(identifier) · `Study number`=1773615 · `Date`=1773616 · `Species`=1773617 · `%Unbound`=1773618 · `%Bound`=1773619 · `%Remaining`=1773623 · `Provider Comment`=1773620 · `Provider Name`=1773621 · `Comment`=1773622. NOTE: re-upload APPENDS new runs (doesn't overwrite) — old + corrected runs coexist per compound until old ones are deleted. Also note: `Reworked - Plasma protein binding (UC)` PID 132956 exists in CDD but is NOT what config targets (config = 125963).
 - **PPB UC split into species protocols (2026-09-16):** CDD now has five new PPB protocols — `ppb UC (Human)` **135299**, `(Monkey)` **135300**, `(Dog)` **135301**, `(Rat)` **135302**, `(10% FBS)` **135303**. All five carry the SAME 9 readouts (Study number, Date, Species, %Unbound, %Bound, Provider Comment, Provider Name, **Serac Comment**, %Remaining) and are now in `config.yaml`. Every readout id was verified live against the API (45/45 match), not transcribed by hand. **The file's `Comment` column maps to CDD's `Serac Comment` readout** — in these protocols that readout exists by name, so the old 125963 `Comment`→Serac inference is now explicit. Aliases must be UNIQUE (`get_protocol_data.alias_map` is keyed by alias, so a duplicate silently overwrites): `ppb_human`/`ppb_monkey`/`ppb_dog`/`ppb_rat`/`ppb_fbs`; **125963 keeps alias `ppb`**, so existing calls like `get_data(experiments=['ppb'])` and the 2026-08-31 correction workflow keep working. **Detection consequence — `species: Mouse` ADDED to 125963:** the six PPB blocks share one column set, so a PPB file ties on columns alone. `detect_protocol` only returns a species group when >=2 tied blocks carry a `species:` field, and it routes by that value; without a species on 125963 the Mouse rows would have routed NOWHERE. With it, detection returns `species_group` conf 1.0 and `{Mouse:125963, Human:135299, Monkey:135300, Dog:135301, Rat:135302, '10%FBS':135303}`. Verified on both real PPB files: Mouse→125963 (unchanged), 10%FBS→135303. **`10%FBS` has NO SPACE** — that is what WuXi writes in the Species cell, and the routing key must match the cell exactly (the CDD protocol NAME says `10% FBS`, with a space; do not copy that). **CDD has no `ppb UC (Mouse)` protocol**, so mouse data stays on 125963. **PARTLY DONE (2026-09-17) — `mapping_template` was empty `""` on all five**: the templates do not exist yet and must be built by hand in the CDD web UI (the usual one-time dance), then written into config. An empty value makes `import_to_protocol.py` exit with a clear error BEFORE any upload, so this fails loudly, never silently. `project: FBXO31` assumed from the other blocks — confirm. **135303 is now LIVE:** template **`PPB_10%FBS_GT`** (id 61032) was built 2026-09-17 from the one-row CSV and is set in config. Verified via `GET /mapping_templates/61032`: all 10 columns bind to `ppb UC (10% FBS)` readouts and match the config ids exactly. The real 2026-08-31 file now yields TWO READY units (`10%FBS` 10 rows -> 135303, `Mouse` 104 rows -> 125963). **Still open: Human/Monkey/Dog/Rat (135299-135302)** have no template and stay hidden from the webapp dropdown until real data for those species arrives. The WuXi checker (`static/verify_file.html`) needs NO change: the PPB column set is unchanged. 35 unit tests still pass; LogD/MDR1/TSY still detect `single` and MMS still splits Human/Mouse.
 - **125963 still exists — CDD RENAMED it (2026-09-17):** `Plasma protein binding (UC)` is now called **`Ppp UC (mouse)`** in CDD. It was NOT deleted: it keeps **26 runs** (all historical mouse data) and **all 9 readout ids are still valid** (verified against the API). `Comment`→**`Serac Comment`** (1773622) is now CONFIRMED by name, so the old 2026-06 "inference" note is settled fact. **Search trap:** a grep for `plasma|protein|ppb|binding` MISSES this protocol — the new name contains none of those strings (`Ppp`, not `ppb`). Search protocol lists for `UC (` instead. `name:` in config synced to the CDD name. **`Ppp` looks like CDD's typo for `ppb`** — renaming it to `ppb UC (Mouse)` in the CDD UI would make the family consistent (`name:` is display-only, so a rename needs only a cosmetic config edit). `Reworked - Plasma protein binding (UC)` **132956** (12 readouts, 1 run) remains a separate protocol we do NOT target.
@@ -2011,13 +2096,16 @@ webapp/app.py upload; mpk_to_upload.report_species; SpeciesRouteSplitTests; stat
 - **Config:** `config/config.yaml` (vault id + per-protocol Slurps mappings; blocks that share a column set carry split values (`species:` / `route:` / `cell_line:`) for the webapp's value→PID split — PK blocks carry species AND route; each importable block has a `label:` for the summary table; top-level `notifications:` block for email). Protocol keys are **ints**.
 - **Docs:** `docs/documentation.md` (get_library full reference), `docs/download_cdd_structures.md`, `docs/import_to_protocol.md`, `docs/get_protocol_data.md`. README links all.
 - **Notebooks:** `vignettes/Sample_library_download.ipynb` (export walkthrough), `vignettes/convert_dataset.ipynb` (MDR1 pivot), `vignettes/sample_protocol_download.ipynb` (assay-data extraction walkthrough; kernel `cdd`, pass `config_path='../config/config.yaml'`).
-- **Tests:** `tests/test_convert_dataset.py` (stdlib `unittest`, 122 tests on 2026-11-30, hermetic — synthetic `TEST-XXXX`, public SMILES only). Run `python -m unittest tests.test_convert_dataset` with the `cdd` env python (no pytest installed).
+- **Tests:** `tests/test_convert_dataset.py` (stdlib `unittest`, 125 tests on 2026-11-30, hermetic — synthetic `TEST-XXXX`, public SMILES only). Run `python -m unittest tests.test_convert_dataset` with the `cdd` env python (no pytest installed).
 - **Deliverables for the CRO (Wuxi):** `output/Wuxi_mdr1_instructions.txt`, `output/Wuxi_mdr1_template.xlsx`.
 - **Local-only (gitignored):** `data/`, `output/`.
 - **Dependencies:** `requirements.txt` — pandas 3.0.3, requests, ipykernel, tqdm, openpyxl, PyYAML 6.0.3, fastapi, uvicorn[standard], python-multipart. Email uses only the stdlib (`smtplib`/`email`) — no new dep. **Environment (2026-07-13): now a conda env `cdd` (Python 3.12)**, not the old venv — `conda activate cdd` then `python …`. The stale `cdd/` venv dir may still sit in the repo root (unused; removal not yet authorized). A `cdd` env created via `conda create` must actually finish installing Python — a half-created (metadata-only) env silently falls back to system pip (PEP 668 externally-managed error); verify with `which python` → `.../envs/cdd/bin/python`.
 - **Secrets (chmod 600, never committed):** `~/.cdd_token` (CDD API token, read/write needed for import), `~/.MS_pwd.txt` (Outlook SMTP app password; path set by `notifications.password_file`).
 
 ## Reusable functions (reach for these first)
+- **Cassette check (2026-12-05):** `convert_upload.count_titles(path, sheet, title)` -> number of column-B cells that
+  start with `title`, streamed (None = no such sheet); `convert_upload.dosing_problem(block, file_name, header,
+  report_blocks)` -> the mismatch text, or None.
 - **Split on several columns (2026-11-30):** `detect_protocol.detect(header, config)` gives `split_keys` + `split_pids`
   (`{(species, route): pid}`) for every group; `convert_upload.split_rows(header, rows, ["species", "route"])` ->
   `[((values), rows)]`. Match values with `convert_upload.split_key` (case, spaces, NFKC). `mpk_to_upload.report_species`
@@ -2025,8 +2113,9 @@ webapp/app.py upload; mpk_to_upload.report_species; SpeciesRouteSplitTests; stat
 - **Template binding audit:** `GET /vaults/7108/mapping_templates` (bare list) -> find by name -> `GET .../<id>`;
   each `header_mappings` item is `{header, definition}`, a readout `definition` carries `id` + `protocol_name`, the
   identifier is `InternalFieldDefinition::MoleculeBatchIdentifier`. Check: every id == config, one protocol only.
-- **Post-import cell check:** `check_cdd_commit.cdd_lookup(session, 7108, pid)` + `check_unit(unit, lookup, block,
-  tol, rel)` on a unit `{header, rows}` (e.g. a route CSV) -> matched / missing / mismatch columns. Print counts only.
+- **Post-import cell check:** `python python/check_cdd_commit.py [--sample N] <files>` (stdout = counts + verdict).
+  In code: `check_cdd_commit.cdd_lookup(session, 7108, pid)` + `check_unit(unit, lookup, block, tol, rel)` on a unit
+  `{header, rows}` (e.g. a route CSV) -> matched / missing / mismatch columns. Print counts only.
 - **Export:** `get_library.get_df(vault, collections, columns=…)` → DataFrame; `collections=[]` for all. `--list-fields` dumps every available column per namespace (top-level / molecule_fields / batch_fields) with coverage counts.
 - **Discover protocols:** `import_to_protocol.py --list-protocols` (find a PID) / `--describe-protocol PID` (readout ids+names). `--check-mapping` validates a file against config offline.
 - **Cells CDD would reject (2026-11-16):** `get_protocol_data.readout_definitions(session, vault, pid)` → `{rid: {name, type, required}}` live; `convert_upload.invalid_cells(header, rows, block, defs)` → `[{column, problem: required-empty | text-in-number, rows, required, examples}]`. The webapp runs both at staging (status `invalid-values`).

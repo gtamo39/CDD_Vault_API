@@ -663,10 +663,11 @@ protocols:
       "Bioavailability (%)": 2020833
       "Analyte": 2025886
       "Comment": 2020836
-    # read by python/mpk_to_upload.py — labels match whitespace-insensitively
+    # read by python/mpk_to_upload.py and the webapp cassette check — labels match whitespace-insensitively
     report: &mpk_report                   # shared with the PO block below
       sheet: "PK Report"
       block_title: "Pharmacokinetics of"     # one block per analyte
+      cassette_name: "cassette"              # webapp: a cassette file name has this word, a single one does not (case ignored)
       params_title: "PK Parameters"          # values come from the 'Mean' column right of it
       header:                                # study-header label (col B) -> upload field
         "Study No.": "Study number"
@@ -968,6 +969,7 @@ protocols:
     label: EPSA
     project: FBXO31
     mapping_template: "EPSA_GT"         # built 2026-11-13 by the operator (template id 62582)
+    check_sample: 10                    # check_cdd_commit.py checks N random rows per unit (0 = all)
     identifiers:
       batch_id: "Batch"
     readouts:
@@ -981,6 +983,7 @@ protocols:
     label: ChromLogD
     project: FBXO31
     mapping_template: "CHROMLOGD_GT"    # built 2026-11-13 by the operator (template id 62589)
+    check_sample: 10                    # check_cdd_commit.py checks N random rows per unit (0 = all)
     identifiers:
       batch_id: "Batch"
     readouts:

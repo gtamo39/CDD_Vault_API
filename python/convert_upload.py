@@ -81,16 +81,19 @@ def _cell_value(cell):
     return "" if val is None else val
 
 
-def read_upload_sheet(path):
+def read_upload_sheet(path, read_only=False):
     """Read a workbook's 'Upload' tab into (header, rows).
 
     Header/rows are cleaned: stray empty-header columns dropped, qualifiers
     reconstructed, dates ISO-formatted, wholly-blank rows removed. Raises
     UploadSheetError if there is no 'Upload' sheet.
+
+    read_only=True streams the Upload tab alone (seconds for a ChromLogD report);
+    the default parses every sheet (25-50 s for the same report). Same result.
     """
     import openpyxl
 
-    wb = openpyxl.load_workbook(path, data_only=True)
+    wb = openpyxl.load_workbook(path, data_only=True, read_only=read_only)
     name = next((s for s in wb.sheetnames if s.strip().lower() == "upload"), None)
     if name is None:
         wb.close()
@@ -304,6 +307,52 @@ def invalid_cells(header, rows, block, definitions):
             out.append({"column": col, "problem": "text-in-number", "rows": len(text),
                         "required": d["required"], "examples": sorted(set(text))[:3]})
     return out
+
+
+def count_titles(path, sheet, title):
+    """Number of column-B cells in `sheet` that start with `title`, read by streaming.
+
+    On a WuXi PK Report it counts the 'Pharmacokinetics of' blocks, one per compound.
+    Returns None if the workbook has no such sheet.
+    """
+    import openpyxl
+
+    wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    try:
+        if sheet not in wb.sheetnames:
+            return None
+        return sum(_norm(v).startswith(title) for (v,) in wb[sheet].iter_rows(min_col=2, max_col=2, values_only=True))
+    finally:
+        wb.close()
+
+
+def dosing_problem(block, file_name, header, report_blocks):
+    """Why a PK file is not clearly cassette or single for `block`, or None when it is.
+
+    These must agree: the file name (cassette when it holds `report.cassette_name`, case
+    ignored), the PK Report (cassette with more than one compound block; `report_blocks` None
+    or 0 gives no signal), the Upload tab (cassette when `header` has the analyte column) and
+    the block's `dosing:`. The last check stops a manual pick of the other layout, because
+    evaluate_mapping accepts missing columns. A block without `dosing:` or `report:` always
+    passes. A cassette report with a single-layout Upload tab went into Mouse PK Single (2026-12-05).
+    """
+    spec, dosing = block.get("report") or {}, block.get("dosing")
+    if not (spec and dosing):
+        return None
+    word, analyte = spec.get("cassette_name", "cassette"), spec.get("fields", {}).get("analyte", "Analyte")
+    name = "cassette" if word.lower() in file_name.lower() else "single"
+    report = None if not report_blocks else "cassette" if report_blocks > 1 else "single"
+    tab = "cassette" if _norm(analyte) in {_norm(h) for h in header} else "single"
+    if name == tab == dosing and report in (None, dosing):
+        return None
+    parts = [f"file name: {name} ({'has' if name == 'cassette' else 'no'} '{word}')"]
+    if report:
+        parts.append(f"PK Report: {report} ({report_blocks} compound{'s' if report_blocks > 1 else ''})")
+    parts.append(f"Upload tab: {tab} ({'has' if tab == 'cassette' else 'no'} '{analyte}' column)")
+    if dosing != tab:
+        parts.append(f"protocol: {dosing} ({block.get('name')})")
+    return (f"cassette or single? {'; '.join(parts)}. They must agree: a cassette file has '{word}' "
+            f"in its name and an '{analyte}' column; a single-compound file has neither")
 
 
 def _round_to(v, decimals):

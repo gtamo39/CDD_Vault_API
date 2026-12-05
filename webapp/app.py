@@ -54,6 +54,9 @@ atexit.register(lambda: shutil.rmtree(STAGE_DIR, ignore_errors=True))
 
 CONFIG = cu.apply_global_ignores(yaml.safe_load(CONFIG_PATH.read_text()))
 VAULT = CONFIG.get("vault", 7108)
+# (sheet, block title) of each PK report that a `dosing:` block reads
+PK_REPORTS = {(b["report"]["sheet"], b["report"]["block_title"])
+              for b in CONFIG["protocols"].values() if b.get("dosing") and b.get("report")}
 
 # file_id -> staged unit (raw header/rows kept so a protocol change can re-convert).
 STAGE = {}
@@ -107,6 +110,7 @@ def _unit_view(fid):
         "missing": e.get("missing", []),     # column names — schema, safe
         "unknown_batches": e.get("unknown_batches", []),   # batch ids absent from CDD
         "invalid": e.get("invalid", []),   # column + row count (+ the offending text, e.g. NA)
+        "problem": e.get("problem"),       # why a PK file is not clearly cassette or single — kinds and counts only
         "status": e.get("status", "needs-selection"),
         "candidates": e.get("candidates", []),
     }
@@ -168,14 +172,18 @@ def _invalid_cells(header, rows, pid, block, cache):
 
 
 def _stage_unit(fid, parent, species, header, rows, pid, candidates=None, lookups=None, batch_cache=None,
-                split=None, defs=None):
+                split=None, defs=None, report_blocks=None):
     """Convert (if a pid is known) + evaluate + store a submission unit. Before
     flagging a unit `ready`, check CDD for an existing identical upload and flag
     it `already-uploaded` instead (to avoid submitting the same data twice), then
-    flag it `invalid-values` if CDD would reject a cell (blank required, text in a number)."""
+    flag it `invalid-values` if CDD would reject a cell (blank required, text in a number).
+
+    A PK block first gets the cassette check: the file name `parent`, its PK Report count in
+    `report_blocks` {(sheet, title): count}, the Upload tab layout and the block's `dosing:`
+    must agree, else the unit is `dosing-mismatch` and nothing else runs."""
     e = STAGE.setdefault(fid, {})
     e.update(parent=parent, species=species, split=split, raw_header=header, raw_rows=rows,
-             pid=pid, candidates=candidates or [])
+             pid=pid, candidates=candidates or [], report_blocks=report_blocks or {}, problem=None)
     if pid is None:
         e.update(csv_path=None, name=None, mapping_ok=False, unmapped=[], missing=[],
                  kept=len(rows), dropped=0, renames={}, status="needs-selection")
@@ -184,6 +192,14 @@ def _stage_unit(fid, parent, species, header, rows, pid, candidates=None, lookup
     block = _block(pid)
     if block is None:
         e.update(status="error", name=f"pid {pid} not in config", mapping_ok=False)
+        return _unit_view(fid)
+    spec = block.get("report") or {}
+    problem = cu.dosing_problem(block, parent, header,
+                                e["report_blocks"].get((spec.get("sheet"), spec.get("block_title"))))
+    if problem:
+        e.update(csv_path=None, header=None, conv_rows=None, name=block.get("name"), mapping_ok=False,
+                 unmapped=[], missing=[], kept=len(rows), dropped=0, renames={}, unknown_batches=[],
+                 invalid=[], problem=problem, status="dosing-mismatch")
         return _unit_view(fid)
     h2, renames = cu.reconcile_identifier(header, block)
     r2, dropped = cu.drop_blank_identifier_rows(h2, rows, block)
@@ -281,6 +297,7 @@ async def upload(files: list[UploadFile] = File(...)):
         try:
             header, rows = cu.read_upload_sheet(raw)
             rows = cu.normalize_species(header, rows, cu.species_alias_map(CONFIG))
+            blocks = {s: cu.count_titles(raw, *s) for s in PK_REPORTS}
         except cu.UploadSheetError as ex:
             fid = uuid.uuid4().hex
             STAGE[fid] = {"parent": uf.filename, "species": None, "pid": None,
@@ -299,22 +316,22 @@ async def upload(files: list[UploadFile] = File(...)):
                     species.title()) or det["species_pids"].get(species.capitalize())
                 units.append(_stage_unit(uuid.uuid4().hex, uf.filename, species,
                                          header, srows, pid, cands, lookups=lookups, batch_cache=batch_cache,
-                                         defs=defs))
+                                         defs=defs, report_blocks=blocks))
         elif det["status"].endswith("_group"):   # route, cell line, species + route: split on those values
             cols = [k.replace("_", " ") for k in det["split_keys"]]
             pids = {tuple(map(cu.split_key, v)): p for v, p in det["split_pids"].items()}
             for values, vrows in (cu.split_rows(header, rows, cols) or []):
                 units.append(_stage_unit(uuid.uuid4().hex, uf.filename, None, header, vrows,
                                          pids.get(tuple(map(cu.split_key, values))), cands, lookups=lookups,
-                                         batch_cache=batch_cache, defs=defs,
+                                         batch_cache=batch_cache, defs=defs, report_blocks=blocks,
                                          split=", ".join(f"{c}: {v}" for c, v in zip(cols, values))))
         elif det["status"] == "single":
             units.append(_stage_unit(uuid.uuid4().hex, uf.filename, None,
                                      header, rows, det["pid"], cands, lookups=lookups, batch_cache=batch_cache,
-                                     defs=defs))
+                                     defs=defs, report_blocks=blocks))
         else:  # unknown / ambiguous — user must pick from the dropdown
             units.append(_stage_unit(uuid.uuid4().hex, uf.filename, None,
-                                     header, rows, None, cands, lookups=lookups))
+                                     header, rows, None, cands, lookups=lookups, report_blocks=blocks))
     return {"units": units}
 
 
@@ -327,7 +344,8 @@ def recheck(payload: dict = Body(...)):
         raise HTTPException(404, "unknown file_id")
     return _stage_unit(fid, e["parent"], e.get("species"),
                        e["raw_header"], e["raw_rows"], int(pid) if pid else None,
-                       e.get("candidates"), lookups={}, split=e.get("split"))
+                       e.get("candidates"), lookups={}, split=e.get("split"),
+                       report_blocks=e.get("report_blocks"))
 
 
 @app.post("/api/submit")

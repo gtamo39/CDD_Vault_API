@@ -18,18 +18,24 @@ Matching:
                 (so metadata columns never false-fail). Numbers match within
                 `--tol` (abs) or `--rel` (relative); qualifiers must be equal.
 
+Sampling: a protocol block's `check_sample: N` (EPSA, CHROMLOGD: 10) checks N
+random rows per unit; `--sample` overrides it (0 = every row). The Upload tab is
+streamed, so a big report reads in seconds.
+
 HARD RULE: chemistry never hits stdout. stdout is metadata only — per-unit
-counts (checked/matched/missing/mismatch) + the verdict. Per-compound detail
+counts (rows/checked/matched/missing/mismatch) + the verdict. Per-compound detail
 (batch id + file/CDD values) goes to a local `<file>.verify.txt`, never stdout.
 
 CLI:
   python check_cdd_commit.py data/uploads/20260716/*.xlsx
   python check_cdd_commit.py --protocol 85979 some_logd.csv
   python check_cdd_commit.py --tol 0.05 --rel 0.02 file.xlsx
+  python check_cdd_commit.py --sample 0 chromlogd_report.xlsx     # every row
 """
 
 import argparse
 import csv
+import random
 import re
 import sys
 from pathlib import Path
@@ -240,7 +246,7 @@ def read_file(path):
         with open(p, encoding="utf-8-sig", newline="") as fh:
             grid = list(csv.reader(fh))
         return (grid[0] if grid else []), grid[1:]
-    return cu.read_upload_sheet(p)
+    return cu.read_upload_sheet(p, read_only=True)
 
 
 def _unit(parent, species, pid, header, rows, config):
@@ -321,12 +327,16 @@ def check_unit(unit, lookup, block, tol, rel):
 
 
 def verify(paths, vault=7108, token_file="~/.cdd_token", config_path="config/config.yaml",
-           force_pid=None, tol=0.01, rel=0.01, write_report=True, compare=False, verbose=True):
+           force_pid=None, tol=0.01, rel=0.01, write_report=True, compare=False, verbose=True,
+           sample=None):
     """Verify each file against CDD. Returns (success, per_file_results).
 
     compare=True also writes a local `<file>.compare.csv` — for every compound
     already in CDD, CDD's values (compound name, study number/date, each
     experiment) side by side with the WuXi file row.
+
+    sample=N checks N random rows per unit (0 = every row); None takes the
+    protocol block's `check_sample:` (EPSA, CHROMLOGD: 10), else every row.
     """
     config = load_config(config_path)
     session = make_session(load_token(token_file))
@@ -349,14 +359,18 @@ def verify(paths, vault=7108, token_file="~/.cdd_token", config_path="config/con
                 else:
                     lookups[pid] = cdd_lookup(session, vault, pid)
             block = (config.get("protocols") or {}).get(pid) or {}
+            total, n = len(u["rows"]), block.get("check_sample", 0) if sample is None else sample
+            if n and total > n:
+                u = {**u, "rows": random.sample(u["rows"], n)}
             res = check_unit(u, lookups[pid], block, tol, rel)
             ok = not res["missing"] and not res["mismatch"]
             file_ok = file_ok and ok
             units.append({"species": u.get("species"), "pid": pid, "verdict": "PASS" if ok else "FAIL",
-                          "checked": res["checked"], "matched": res["matched"],
+                          "rows": total, "checked": res["checked"], "matched": res["matched"],
                           "missing": len(res["missing"]), "mismatch": len(res["mismatch"])})
             if verbose:
-                print(f"  [{u.get('species') or '-'}] pid={pid} checked={res['checked']} "
+                print(f"  [{u.get('species') or '-'}] pid={pid} rows={total} checked={res['checked']}"
+                      f"{' (random sample)' if len(u['rows']) < total else ''} "
                       f"matched={res['matched']} missing={len(res['missing'])} "
                       f"mismatch={len(res['mismatch'])} -> {'PASS' if ok else 'FAIL'}")
             if not ok:
@@ -412,12 +426,15 @@ def main():
                     help="Also write a local <file>.compare.csv: for each compound already "
                          "in CDD, CDD's compound name / study number / study date / each "
                          "experiment side by side with the WuXi file row.")
+    ap.add_argument("--sample", type=int,
+                    help="Check N random rows per unit (0 = every row). Default: the protocol "
+                         "block's check_sample (EPSA, CHROMLOGD: 10), else every row.")
     args = ap.parse_args()
 
     ok, _ = verify(args.files, vault=args.vault, token_file=args.token_file,
                    config_path=args.config, force_pid=args.protocol,
                    tol=args.tol, rel=args.rel, write_report=not args.no_report,
-                   compare=args.compare)
+                   compare=args.compare, sample=args.sample)
     sys.exit(0 if ok else 1)
 
 

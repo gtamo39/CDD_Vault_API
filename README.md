@@ -199,6 +199,21 @@ row count, and **Submit stays disabled**: with `autoreject` on, one such cell re
 the whole import. The readout flags are read live from CDD, so un-requiring a readout
 there takes effect on the next drop. Fail-safe like the batch check.
 
+**Cassette or single.** Each PK unit must be clearly cassette or single-compound. These
+four signals must agree:
+
+| Signal | Cassette when |
+|---|---|
+| File name | it contains `cassette`, case ignored (config `report.cassette_name`). A single-compound file name must not contain it. |
+| PK Report sheet | it has more than one `Pharmacokinetics of` block (one block for each compound). A file with no PK Report gives no signal. |
+| Upload tab | it has the `Analyte` column. |
+| Protocol | its `dosing:` is `cassette`. A manual pick in the dropdown gets the same check. |
+
+If one signal disagrees, the row turns red (**cassette mismatch**) and shows each signal with
+its evidence. The dropdown locks and **Submit stays disabled**. Correct the file (add the
+`Analyte` column, or correct the file name), then drop it again. Before this check, two cassette
+reports with no `Analyte` column went into `Mouse PK Single` (2026-12-05).
+
 Each unit is also checked against CDD for a
 **duplicate**: if every compound already exists there with matching values, the
 row shows an orange **already uploaded** flag instead of green **ready**, and is
@@ -249,6 +264,15 @@ study date, and each experiment (e.g. `LogD7.4`):
 
 ```bash
 python3 python/check_cdd_commit.py --compare data/uploads/20260811/*.xlsx
+```
+
+The tool streams only the **Upload** tab, so a large report (ChromLogD, EPSA: report tabs of ~85 MB XML)
+reads in seconds instead of 25-50 s. A protocol block's `check_sample: N` in config checks **N random rows**
+per unit instead of all of them — set to 10 for EPSA and CHROMLOGD. `--sample N` overrides it (`--sample 0`
+= every row). The webapp's own post-commit check always covers every row.
+
+```bash
+python3 python/check_cdd_commit.py --sample 0 data/uploads/20261126_ePSA_ChromLogD/corrected_xlxs/*.xlsx
 ```
 
 ## Give WuXi a format checker
