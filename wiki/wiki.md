@@ -1,5 +1,5 @@
 # CDD_Vault_API — project wiki
-_Updated: 2026-12-05. Durable, aggregate memory of this repo — read at session start. Aggregate only: no SMILES / compound IDs / per-compound values._
+_Updated: 2026-12-07. Durable, aggregate memory of this repo — read at session start. Aggregate only: no SMILES / compound IDs / per-compound values._
 
 ## Where we are now
 - **Purpose:** local-only tooling around the CDD Vault REST API (vault **7108**) — export collections, download structure PNGs, bulk-import assay data into protocols, and reshape CRO data for upload.
@@ -44,7 +44,8 @@ on the 4 Mouse PK blocks, the Species + Route split in `detect_protocol` / `conv
 `mpk_to_upload`, verify page, README, wiki). **Uncommitted since 334716d:** `read_upload_sheet(read_only=)`,
 `check_cdd_commit` sample + streaming read, config `check_sample`; the **cassette guard** (config
 `report.cassette_name`, `convert_upload.count_titles` / `dosing_problem`, webapp status `dosing-mismatch`, 2026-12-05);
-tests (134 pass), README, this wiki. Commit only when the operator asks.
+tests (134 pass); the **verify page cassette checks** (2026-12-07); README, this wiki. Commit only when the
+operator asks.
 **Restart the webapp** after this change: it loads config and code once at start.
 
 **Open items (CDD state checked 2026-11-30; Mouse PK rechecked 2026-12-05; counts only):**
@@ -56,7 +57,7 @@ tests (134 pass), README, this wiki. Commit only when the operator asks.
    blanks it, then drops the report (or imports its 2 CSVs with the RPK templates). Expected then: 139056 = 2 rows,
    139057 = 2 rows. Verify cell by cell (see Reusable functions: post-import cell check).
 3. **Send WuXi the current `static/verify_file.html`.** Their copy predates 2026-11-26 (no single-compound entry,
-   no Rat).
+   no Rat) and the cassette checks of 2026-12-07.
 4. **Mouse PK legacy batch `20261126_MPKS/corrected_xlxs` (4 copies, 5 IV / 8 PO rows) is NOT in CDD (0 rows, rechecked
    2026-12-05); the 20261125 batch is complete (9 / 13). After the run deletion in item 1 and this upload,
    expect 138986 = 15, 138987 = 22; then verify.
@@ -73,19 +74,29 @@ tests (134 pass), README, this wiki. Commit only when the operator asks.
    the HMS/MMS required-NA decision.
 9. **Tell WuXi the cassette rules (2026-12-05):** a cassette file name holds `cassette`, a single one does not, and a
    cassette Upload tab keeps the `Analyte` column. The webapp now blocks any other PK file.
-10. **Verify page, proposal only (example given 2026-12-05):** fail a PK file whose name and Upload tab disagree on
-   cassette, and a single-layout tab with more than one batch id. Waits on the operator; do not build it unasked.
+10. **Verify page cassette checks — DONE 2026-12-07 (operator asked):** see the CRO-facing checker section, check (8).
 
 **Scratchpad scripts are session-only** (cleared on reboot): `stage_files.py` (dry staging through
 `webapp.upload`, prints status per unit), `rpk_route_csvs.py`, `rpk_template_audit.py`, `chrom_state.py` (superseded
 by `check_cdd_commit.py`), `ro_equal.py` (full vs streaming read on all workbooks),
-`verify_core.mjs` (the page `<script>` cut at "Browser glue" + an export line) with `test_verify.mjs` (9-file page
-regression). Each method is described in its wiki section; re-create the script when needed.
+`verify_core.mjs` (the page `<script>` cut at "Browser glue" + an export line; `build_core.sh <page> <out>` builds
+it) with `test_verify.mjs` (9-file page regression), `page_old_vs_new.mjs` (old vs new page on every upload) and
+`test_cassette_page.mjs` (synthetic cassette cases). Each method is described in its wiki section; re-create the script when needed.
 
 ## CRO-facing format checker (static/verify_file.html, 2026-09-14)
 - **Purpose:** stop bad WuXi reports at the source. A **standalone single-file HTML** we email to WuXi; they drop a report on it and it validates the workbook against our upload convention BEFORE sending. Shifts the format fight left — we stop discovering breakage at import time.
 - **Standalone by design:** no server, no CDN, no Google Fonts, no external request of any kind. The xlsx is parsed **in the browser** with a hand-rolled minimal ZIP reader (central-directory walk + `DecompressionStream('deflate-raw')`) plus regex OOXML parsing (workbook.xml → rels → sharedStrings → sheet). This lets us promise WuXi "nothing leaves your machine", and it works offline. Needs a browser with `DecompressionStream` (Chrome/Edge/Firefox/Safari ≥ 2023); the page says so if absent.
 - **Checks (blockers → red):** (1) a sheet named `Upload` exists (case/space-insensitive); (2) the columns match a known assay (recall ≥ 0.6, mirrors `detect_protocol`); (3) the identifier column is present — one `Molecule-Batch ID` (MDR1: `Batch Molecule-Batch ID`); (4) every expected endpoint column is present; (5) **numeric result columns contain numbers only**; (6) **required columns filled on every row** (added 2026-11-16; per-entry `required:` lists mirror CDD's `required` flags, see that section); (7) **Mouse PK `Formulation` holds the vehicle only** — fails on a leading `<n> mg/mL in`, the converter's `formulation_pattern` (added 2026-11-26, per-entry `vehicle:` key), plus `values:` Species = `Mouse`, Gender = `Male`/`Female`. **Mouse PK is TWO entries since 2026-11-26** — cassette (24 columns, with `Analyte`) and single compound (23, without), built from one shared `MPK` object so they cannot drift; detection picks single on recall and cassette on precision, as the webapp does. Verified: 19/19 real copies pass under the right entry, 6 in-memory negatives fail on the right check, regression 9/9, 0 "CDD" / 0 network primitives. The rule list now spells out the MPK convention for WuXi (rows per dosing group, species split, in-life date ISO, nominal dose + conc, Mean values, ND -> empty). **Warnings (amber):** unexpected extra columns; `Study number`/`Date`/identifier blank on some rows (only where the column is not in `required:`). Header normalisation mirrors `convert_upload` exactly (`_unescape_ooxml` `_xHHHH_` decode + whitespace collapse + BOM strip), so WuXi's multi-line `CLint (raw)\r\n(μL/min/mg)` headers match.
+- **(8) Cassette checks, Mouse / rat PK (added 2026-12-07, operator):** both MPK entries carry `dosing:` (as in the
+  config). *File name and Upload tab agree on cassette:* the name holds `cassette` (case ignored, `CASSETTE_WORD` =
+  config `report.cassette_name`) exactly when the tab matched the cassette entry (`Analyte` column). *A single-compound
+  Upload tab holds one compound:* distinct molecules in `Molecule-Batch ID` (batch suffix cut, so 2 batches of 1
+  molecule pass) must be 1. Both details give counts only, never ids. The rule text tells WuXi the same. Mirrors the
+  webapp guard, which also counts the PK Report blocks; the page reads only the Upload tab. **Verified:** old vs new page
+  on all 109 uploads — every old check identical (109/109); verdict changes only on the 2 `20261204` originals (both
+  checks fail, 4 compounds) and the 2 `20261109` copies named `4 compounds` (name fails); all 15 single reports pass both
+  checks, and the 10 cassette copies with `cassette` in the name pass the name check; 6 synthetic cases + a non-PK file named `cassette` (no check) OK; 9-file
+  regression OK; 0 network primitives.
 - **The conventions are duplicated from config, on purpose** — the page must run with no repo access. `PROTOCOLS` in the HTML carries 5 entries (MDR1, LogD, TSY, PPB, and microsomal **collapsed to one** entry since HLM/MLM share an identical column set and the file carries both in its `species` column). **If a protocol's columns change in `config/config.yaml`, update the HTML's `PROTOCOLS` block and re-send the file.** No readout ids are embedded (internal, and not needed).
 - **Validated 2026-09-14 against the 9 real failures in `data/uploads/20260914/` + 9 synthetic workbooks** (TEST-xxxx ids only). The real files split into exactly 3 failure modes: **5 files have no `Upload` tab at all** (WuXi shipped only Signature/Summary/Materials/Initial Report/BA Data — the TSY and HMS ones too); **3 MMS files use the OLD identifier** `Compound ID` + `Batch No` instead of `Molecule-Batch ID` (their endpoint columns score recall 1.0, so the checker names the assay and tells them to merge the two columns); **1 MDR1 file is structurally perfect but carries a literal `NA`** in `Efflux ratio - PgP inhibitor`. Synthetic cases cover the pass path for all 5 assays, a misspelled column, a lowercase `upload` sheet, blank key fields, and `<`/`>` qualifiers.
 - **`NA` in a numeric field is a real CDD reject (2026-09-14):** CDD's rejected-row export (`data/uploads/CDD - Ignore text value in numeric fields - *.csv`, `Event Description` column) says `REJECTED: Value 'NA' not a valid number: treating it as blank.` **Convention: leave the cell EMPTY, never write `NA`/`ND`.** A `<`/`>` qualifier (`<0.5`) is legitimate and is NOT flagged. This is why the MDR1 file passed every structural check yet still failed the import.
@@ -2032,8 +2043,9 @@ the 2 `20261204` originals, and the 2 `20261109_MPK4/corrected_xlxs` copies name
 CDD (renamed copies stage `already-uploaded`), so rename them only if they are dropped again. 27 PK files pass (the 2
 `20261204` copies `ready`, the rest unchanged); the 47 non-PK files get no check. Recheck: a cassette protocol picked
 for a single file blocks. Scripts: scratchpad `pk_guard_check.py`, `guard_e2e.py`, `guard_recheck.py`, `guard_rename.py`.
-**Still open:** (b) the verify page — example given 2026-12-05, not built; (c) tell WuXi the two rules (a cassette
-Upload tab keeps `Analyte`; a cassette file name holds `cassette`).
+**(b) the verify page — DONE 2026-12-07:** the same rules for WuXi (CRO-facing checker section, check 8).
+**Still open:** (c) tell WuXi the two rules (a cassette Upload tab keeps `Analyte`; a cassette file name holds
+`cassette`), and send them the new page.
 
 ## Post-commit verification (check_cdd_commit.py, 2026-07-16)
 - **Purpose:** automate the manual "did it really upload?" check. For each committed workbook: detect protocol (+ species split) → fetch CDD protocol data → per compound, confirm a committed row EXISTS and numeric readout VALUES match. Webapp runs it automatically after commit (`POST /api/verify`) and flips rows + the Submit button to **azure "SUCCESS"** (`--azure #2f7bb5`); CLI returns SUCCESS/fail exit code.

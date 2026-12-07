@@ -106,7 +106,7 @@
         <li><code>Run Lab</code>, <code>Compound ID</code> and <code>Molecule Name</code> are allowed but ignored. Any other unexpected column is flagged.</li>
         <li><b>Fill every required column on every row.</b> The import rejects the whole row when a required cell is empty (for example <code>Provider Name</code> left blank for one species). The list below marks required columns with <b>*</b>.</li>
         <li>MDCK permeability: <code>Cell line</code> must be exactly <code>MDR1-MDCK II</code> or <code>MDCK II</code> — it decides where the row is filed.</li>
-        <li>Mouse and rat PK, rows: one row per compound and dosing group. <code>Route</code> must be exactly <code>IV bolus</code> or <code>PO</code>. A cassette report adds an <code>Analyte</code> column (the measured compound); a single-compound report leaves that column out. <code>Species</code> is <code>Mouse</code> or <code>Rat</code> (a cassette report: <code>Mouse</code> only).</li>
+        <li>Mouse and rat PK, rows: one row per compound and dosing group. <code>Route</code> must be exactly <code>IV bolus</code> or <code>PO</code>. A cassette report adds an <code>Analyte</code> column (the measured compound), and its file name contains <b>cassette</b>. A single-compound report leaves that column out, holds one compound, and its file name does not contain <code>cassette</code>. <code>Species</code> is <code>Mouse</code> or <code>Rat</code> (a cassette report: <code>Mouse</code> only).</li>
         <li>Mouse and rat PK, values: split the species text (e.g. <code>Male BALB/c Mouse, Fed</code> or <code>Male SD Rat</code>) into <code>Gender</code> (<code>Male</code>), <code>Strain</code> (<code>BALB/c</code>, <code>SD</code>) and <code>Species</code> (<code>Mouse</code>, <code>Rat</code>), and put the fed state in <code>Comment</code>. <code>Date</code> is the in-life start date (YYYY-MM-DD). <code>Dose (mg/kg)</code> and <code>Concentration (mg/mL)</code> are the nominal values. <code>Formulation</code> holds the vehicle only (e.g. <code>5%DMSO/5% solutol in water, clear solution</code>), never the concentration. The parameters are the Mean values; leave a cell empty when it does not apply to that route or was not determined (never <code>ND</code>).</li>
       </ul>
     </div>
@@ -139,6 +139,8 @@ const MPK = { identifier:ID_UNPREFIXED, ignore:["Run Lab"], vehicle:"Formulation
     "Bioavailability (%)"],
   values:{"Route":["IV bolus","PO"],"Gender":["Male","Female"]},
   required:["Study number","Date","Species","Strain","Route","Formulation"] };
+/* dosing: a cassette file name holds this word and a single-compound one does not (config report.cassette_name) */
+const CASSETTE_WORD="cassette";
 
 const PROTOCOLS = [
   { key:"MDR1", name:"MDCK II / MDR1-MDCK II permeability (± PgP inhibitor)", identifier:ID_PREFIXED,
@@ -167,10 +169,10 @@ const PROTOCOLS = [
       "Clint_liver (mL/min/kg)","Provider Comment","Comment","Provider Name"],
     numeric:["T½ (min)","Clint_hep (uL/min/10^6)","Clint_liver (mL/min/kg)"],
     required:["Study number","Date","Species","T½ (min)","Clint_hep (uL/min/10^6)","Clint_liver (mL/min/kg)","Provider Name"] },
-  { key:"MPK", name:"Mouse PK cassette (IV + PO)", ...MPK, readouts:MPK_READOUTS,
+  { key:"MPK", name:"Mouse PK cassette (IV + PO)", ...MPK, readouts:MPK_READOUTS, dosing:"cassette",
     values:{...MPK.values,"Species":["Mouse"]} },
   { key:"MPKS", name:"Mouse or rat PK single compound (IV + PO)", ...MPK, readouts:MPK_READOUTS.filter(c=>c!=="Analyte"),
-    values:{...MPK.values,"Species":["Mouse","Rat"]} },
+    dosing:"single", values:{...MPK.values,"Species":["Mouse","Rat"]} },
   { key:"LogD", name:"LogD 7.4", identifier:ID_UNPREFIXED, ignore:["Run Lab"],
     readouts:["Study number","Study Date","LogD7.4 (Oct/buff) result","Provider Comment","Provider Name","Comment"],
     numeric:["LogD7.4 (Oct/buff) result"] },
@@ -371,6 +373,19 @@ function analyze(fileName, sheetNames, upload){
     const n=rows.filter(r=>LEADING_CONC_RE.test((r[vi]??"").trim())).length;
     push(`“${p.vehicle}” holds the vehicle only`, n?"fail":"pass",
       n?`${n} of ${rows.length} rows start with a concentration (e.g. “0.20 mg/mL in …”). Write the vehicle only; the concentration goes in “Concentration (mg/mL)”.`:"");
+  }
+
+  if(p.dosing){
+    const named=fileName.toLowerCase().includes(CASSETTE_WORD), agree=named===(p.dosing==="cassette");
+    push(`File name and Upload tab agree on ${CASSETTE_WORD}`, agree?"pass":"fail", agree?"":named
+      ?`The file name contains “${CASSETTE_WORD}”, but the Upload tab has no “Analyte” column (single-compound layout). A cassette report keeps the “Analyte” column; a single-compound file name does not contain “${CASSETTE_WORD}”.`
+      :`The Upload tab has the “Analyte” column (cassette layout), but the file name does not contain “${CASSETTE_WORD}”. Add “${CASSETTE_WORD}” to the file name.`);
+  }
+  if(p.dosing==="single" && idi>=0){
+    const cpds=new Set(rows.map(r=>String(r[idi]??"").trim()).filter(Boolean)
+      .map(v=>BATCH_ID_RE.test(v)?v.replace(/-\d+$/,""):v)).size;
+    push("A single-compound Upload tab holds one compound", cpds>1?"fail":"pass",
+      cpds>1?`Found ${cpds} different compounds. A cassette report needs the cassette layout: add the “Analyte” column, and “${CASSETTE_WORD}” in the file name.`:"");
   }
 
   const empty=req.map(col=>[col,blankCount(rows,idxOf(header,col))]).filter(([,b])=>b>0);

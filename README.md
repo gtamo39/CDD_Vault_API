@@ -294,6 +294,7 @@ It reports, per file:
 | Numeric result columns hold numbers only | CDD rejects a row with text (`NA`, `ND`) in a numeric field — the cell must be left empty |
 | Required columns are filled on every row | CDD rejects a row with an empty cell in a `required` readout (e.g. `Provider Name`). The lists mirror CDD's `required` flags: hepatocyte 7, microsomal 8, Mouse PK 6; the other assays have none. A required numeric column cannot take `NA` **or** an empty cell |
 | Mouse / rat PK: `Formulation` holds the vehicle only; `Species` = `Mouse` (cassette) or `Mouse`/`Rat` (single compound), `Gender` = `Male`/`Female` | A leading `0.20 mg/mL in` belongs in `Concentration (mg/mL)`; the full species text (`Male BALB/c Mouse, Fed`) must be split. Cassette and single-compound tabs are two entries — the single tab has no `Analyte` column |
+| Mouse / rat PK: the file name and the Upload tab agree on cassette; a single-compound tab holds one compound | A cassette file name contains `cassette` and its tab has the `Analyte` column; a single-compound file has neither. The import app blocks any other PK file (see **Cassette or single** above). Without these checks, two cassette reports with no `Analyte` column passed as single compound (2026-12-05) |
 | No unexpected extra columns; key fields filled on every row | Warnings — these do not block, but usually signal a wrong template |
 
 With `autoreject` on, **one rejected row rejects the whole import** for that protocol, so each red
